@@ -6,5 +6,6 @@ import type { GameModule } from "./types";
  * Typed against `GameSlug` so a missing loader is a compile error.
  */
 export const loaders: Record<GameSlug, () => Promise<{ default: GameModule }>> = {
+  glide: () => import("./glide"),
   sandbox: () => import("./sandbox"),
 };

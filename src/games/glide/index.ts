@@ -1,0 +1,994 @@
+import * as THREE from "three/webgpu";
+import { float, length, luminance, mix, mrt, normalView, output, pass, screenUV, smoothstep, vec2, vec3, vec4 } from "three/tsl";
+import { bloom } from "three/addons/tsl/display/BloomNode.js";
+import { ao } from "three/addons/tsl/display/GTAONode.js";
+import { enterFullscreen, exitFullscreen, isFullscreen, onFullscreenChange } from "@/lib/fullscreen";
+import type { GameModule } from "../types";
+import { loadAssets } from "./assets";
+import { grabPreview, previewCaptureId } from "./capture";
+import { buildCourse } from "./course";
+import { FLIGHT, createFlightState, headingOf, stepFlight } from "./flight";
+import { WINGTIPS, createGliderModel, createTrail } from "./glider";
+import { createGuide } from "./guide";
+import { createHud } from "./hud";
+import { createMobileSteering } from "./mobile-steering";
+import { levels } from "./levels";
+import { createCourseVisuals, type RingState } from "./rings";
+import { createAtmosphere, createParticles } from "./sky";
+import { createSlicer, nextFrame } from "./loading";
+import { buildTerrain } from "./terrain";
+import { createWorld, disposeTree, volumeHit } from "./world";
+
+type Mode = "loading" | "menu" | "countdown" | "flying" | "paused" | "crashed" | "done";
+
+const STICK_SENSITIVITY = 1 / 240;
+const OFF_COURSE_WARN = 170;
+const OFF_COURSE_FAIL = 260;
+
+/** Overall progress range and label of each load stage. Weights roughly follow measured time. */
+const STAGES = {
+  models: { from: 0, to: 0.2, label: "Downloading models" },
+  course: { from: 0.2, to: 0.22, label: "Laying out the course" },
+  terrain: { from: 0.22, to: 0.55, label: "Shaping terrain" },
+  world: { from: 0.55, to: 0.7, label: "Building scenery" },
+  compile: { from: 0.7, to: 0.97, label: "Compiling shaders" },
+  warmup: { from: 0.97, to: 1, label: "Warming up" },
+};
+
+type Report = (fraction: number, label: string) => void;
+
+function stage(report: Report, name: keyof typeof STAGES) {
+  const s = STAGES[name];
+  report(s.from, s.label);
+  return (fraction: number) => report(s.from + (s.to - s.from) * Math.min(Math.max(fraction, 0), 1), s.label);
+}
+
+/**
+ * Builds a level's CPU and scene-graph side without long main-thread tasks: the heightfield runs in a
+ * worker, main-thread stages are time-sliced, and every stage boundary yields a frame. Aborting disposes
+ * whatever was already built.
+ */
+async function loadLevel(index: number, signal: AbortSignal, report: Report) {
+  const def = levels[index];
+  const slice = createSlicer();
+  const cleanup: (() => void)[] = [];
+  const dispose = () => {
+    for (const c of cleanup.reverse()) c();
+  };
+  const checkpoint = async () => {
+    await nextFrame();
+    if (!signal.aborted) return;
+    dispose();
+    throw signal.reason;
+  };
+
+  const assets = await loadAssets(def.models, stage(report, "models"), slice);
+  cleanup.push(() => assets.dispose());
+  await checkpoint();
+
+  stage(report, "course");
+  const course = buildCourse(def.course);
+  const atmosphere = createAtmosphere(def.sky);
+  await checkpoint();
+
+  let terrain;
+  try {
+    terrain = await buildTerrain(def.terrain, def.id, course, atmosphere, { signal, onProgress: stage(report, "terrain") });
+  } catch (err) {
+    dispose();
+    throw err;
+  }
+  const { group: terrainGroup, textures } = terrain;
+  cleanup.push(() => {
+    disposeTree(terrainGroup);
+    for (const t of textures) t.dispose();
+  });
+  await checkpoint();
+
+  const buildProgress = stage(report, "world");
+  const world = createWorld(course, terrain.ground, assets, def.sky.rim);
+  cleanup.push(() => disposeTree(world.group));
+  const runtime = await def.build(world);
+  buildProgress(0.7);
+  await checkpoint();
+  const visuals = await createCourseVisuals(course, terrain.ground, { gate: !runtime.landing });
+  cleanup.push(() => visuals.dispose());
+  const guide = createGuide(course);
+  cleanup.push(() => guide.dispose());
+  const particles = createParticles(def.particles);
+  cleanup.push(() => particles.object.material.dispose());
+  buildProgress(1);
+  await checkpoint();
+
+  const root = new THREE.Group();
+  root.add(terrain.group, world.group, visuals.group, guide.mesh, particles.object);
+  return { index, def, course, atmosphere, terrain, world, runtime, visuals, guide, particles, root, dispose };
+}
+
+type Level = Awaited<ReturnType<typeof loadLevel>>;
+
+function readBest(id: string) {
+  try {
+    const [score, stars] = (localStorage.getItem(`glide:best:${id}`) ?? "0:0").split(":").map(Number);
+    if (Number.isFinite(score) && Number.isFinite(stars)) return { score, stars };
+  } catch {
+    // Storage can be unavailable (private mode, blocked site data); bests are a nicety.
+  }
+  return { score: 0, stars: 0 };
+}
+
+function writeBest(id: string, score: number, stars: number) {
+  try {
+    localStorage.setItem(`glide:best:${id}`, `${score}:${stars}`);
+  } catch {
+    // See readBest.
+  }
+}
+
+const glide: GameModule = {
+  async mount({ renderer, canvas, width, height }) {
+    const container = canvas.parentElement ?? document.body;
+    let viewW = width;
+    let viewH = height;
+
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(70, width / height, 0.5, 4000);
+
+    const pipeline = new THREE.RenderPipeline(renderer);
+    const scenePass = pass(scene, camera);
+    // Screen-space AO grounds props on the terrain and in each other's crevices. It fades out with
+    // distance so fogged scenery and the sky stay clean.
+    scenePass.setMRT(mrt({ output, normal: normalView }));
+    const aoPass = ao(scenePass.getTextureNode("depth"), scenePass.getTextureNode("normal"), camera);
+    aoPass.resolutionScale = 0.5;
+    aoPass.radius.value = 5;
+    aoPass.thickness.value = 6;
+    const aoFade = smoothstep(260, 60, scenePass.getViewZNode().negate());
+    const occlusion = mix(float(1), aoPass.getTextureNode().r, aoFade.mul(0.8));
+    const sceneColor = scenePass.getTextureNode("output");
+    const bloomPass = bloom(sceneColor, 0.65, 0.45, 1.0);
+    const lit = sceneColor.rgb.mul(occlusion).add(bloomPass.rgb);
+    // Gentle saturation lift and vignette: pulls the eye to the glider and makes colours less flat.
+    const graded = mix(vec3(luminance(lit)), lit, 1.12);
+    const edge = length(screenUV.sub(0.5).mul(vec2(1.25, 1)));
+    pipeline.outputNode = vec4(graded.mul(mix(float(0.72), float(1), smoothstep(0.85, 0.3, edge))), 1);
+
+    const hemi = new THREE.HemisphereLight();
+    const sun = new THREE.DirectionalLight();
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, near: 10, far: 800 });
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.6;
+    const sunDir = new THREE.Vector3();
+    scene.add(hemi, sun, sun.target);
+
+    const glider = createGliderModel(await loadAssets("/games/glide/glider.glb"));
+    scene.add(glider.root);
+    const trails = [createTrail("#ffffff"), createTrail("#ffffff")];
+    for (const t of trails) scene.add(t.mesh);
+
+    const hud = createHud(container);
+
+    let mode: Mode = "loading";
+    let pausedFrom: Mode = "flying";
+    let level: Level | null = null;
+    let levelTime = 0;
+    /** The in-flight level load, shared by the background menu preload and a pick of the same level. */
+    let pending: { index: number; promise: Promise<boolean>; abort: AbortController } | null = null;
+    let progress = { fraction: 0, label: "" };
+    /** Rendering pauses while a loaded level compiles, so no frame builds its pipelines synchronously. */
+    let busy = false;
+    let compileLock = Promise.resolve();
+    let pipelineRendered = false;
+    /** Fullscreen is held while a map is played (loading, flight, pause, results) and released on the menu. */
+    let wantFullscreen = false;
+    let fullscreenLost = false;
+
+    const stick = { x: 0, y: 0 };
+    const mobile = createMobileSteering({
+      container,
+      stick,
+      isSteering: () => mode === "flying" || mode === "countdown",
+      onPause: pause,
+    });
+    const env = { wind: new THREE.Vector3(), drag: 0 };
+    const run = {
+      flight: createFlightState(new THREE.Vector3(), 0),
+      ringStates: [] as RingState[],
+      nextRing: 0,
+      ringsPassed: 0,
+      score: 0,
+      time: 0,
+      progress: 0,
+      countdown: 0,
+      knockCooldown: 0,
+      offCourse: 0,
+      crashTimer: 0,
+      doneTimer: 0,
+      shake: 0,
+      fovKick: 0,
+      crashReason: "",
+      usedSpecials: [] as boolean[],
+    };
+
+    // ---------- level lifecycle ----------
+
+    function unload() {
+      if (!level) return;
+      scene.remove(level.root);
+      level.dispose();
+      level = null;
+    }
+
+    function report(fraction: number, label: string) {
+      progress = { fraction, label };
+      hud.setLoading(fraction, label);
+    }
+
+    /**
+     * Compiles exactly what flight draws, in the background: every object regardless of frustum or
+     * visibility (hidden ring discs, the glider, trails), into the scene pass's MRT target. Compiling
+     * against the canvas would build variants the pass never uses, and the first real frame would then
+     * compile synchronously. three time-slices this and uploads each object's buffers as it goes.
+     */
+    async function compileLevel(report: Report) {
+      while (!pipelineRendered) await nextFrame();
+      const restore: (() => void)[] = [];
+      scene.traverse((o) => {
+        if (!o.visible) {
+          o.visible = true;
+          restore.push(() => (o.visible = false));
+        }
+        if (o.frustumCulled) {
+          o.frustumCulled = false;
+          restore.push(() => (o.frustumCulled = true));
+        }
+      });
+      const target = renderer.getRenderTarget();
+      const targetMRT = renderer.getMRT();
+      renderer.setRenderTarget(scenePass.renderTarget);
+      renderer.setMRT(scenePass.getMRT());
+      const compileProgress = stage(report, "compile");
+      try {
+        await renderer.compileAsync(scene, camera, null, (e) => compileProgress(e.loaded / Math.max(e.total, 1)));
+      } finally {
+        renderer.setRenderTarget(target);
+        renderer.setMRT(targetMRT);
+        for (const r of restore) r();
+      }
+    }
+
+    /** Loads level `index` as the current scene. Resolves false if superseded by another load or unmount. */
+    function show(index: number) {
+      if (pending?.index === index) return pending.promise;
+      pending?.abort.abort();
+      unload();
+      const abort = new AbortController();
+      const { signal } = abort;
+      // A superseded load keeps running until its next checkpoint; it must not move the new load's bar.
+      const loadReport: Report = (fraction, label) => {
+        if (!signal.aborted) report(fraction, label);
+      };
+      loadReport(0, "Starting");
+      const promise = (async () => {
+        let l: Level;
+        try {
+          l = await loadLevel(index, signal, loadReport);
+        } catch (err) {
+          if (signal.aborted) return false;
+          throw err;
+        }
+        // An aborted load can still be compiling (compileAsync can't be cancelled); wait for it so two
+        // levels never share the scene or the busy window.
+        const prior = compileLock;
+        let release = () => {};
+        compileLock = new Promise<void>((resolve) => (release = resolve));
+        await prior;
+        if (signal.aborted) {
+          release();
+          l.dispose();
+          return false;
+        }
+        busy = true;
+        try {
+          scene.add(l.root);
+          scene.backgroundNode = l.atmosphere.background;
+          scene.fogNode = l.atmosphere.fogNode;
+          hemi.color.set(l.def.sky.hemi.sky);
+          hemi.groundColor.set(l.def.sky.hemi.ground);
+          hemi.intensity = l.def.sky.hemi.intensity;
+          sun.color.set(l.def.sky.sun.color);
+          sun.intensity = l.def.sky.sun.intensity;
+          sunDir.set(...l.def.sky.sun.direction).normalize();
+          sun.target.position.set(...l.def.showcase.center);
+          sun.position.copy(sun.target.position).addScaledVector(sunDir, 400);
+          await compileLevel(loadReport);
+        } catch (err) {
+          scene.remove(l.root);
+          l.dispose();
+          throw err;
+        } finally {
+          busy = false;
+          release();
+        }
+        if (signal.aborted) {
+          scene.remove(l.root);
+          l.dispose();
+          return false;
+        }
+        level = l;
+        levelTime = 0;
+        placeMenuCamera(0);
+        return true;
+      })();
+      const load = { index, promise, abort };
+      pending = load;
+      void promise
+        .finally(() => {
+          if (pending === load) pending = null;
+        })
+        .catch(() => {});
+      return promise;
+    }
+
+    /** Runs inside the gesture that starts or resumes play: fullscreen and pointer lock both need one. */
+    function enterPlay() {
+      wantFullscreen = true;
+      fullscreenLost = false;
+      // Pointer lock and the iOS motion-permission prompt need the gesture's activation, which a
+      // fullscreen request can consume, so they go first.
+      capturePointer();
+      void enterFullscreen(container).then((native) => {
+        if (!native) return;
+        // Android only; desktop and iOS reject, which is fine.
+        const orientation = screen.orientation as ScreenOrientation & { lock?: (o: "landscape") => Promise<void> };
+        orientation.lock?.("landscape").catch(() => {});
+      });
+    }
+
+    function openMenu() {
+      mode = "menu";
+      wantFullscreen = false;
+      exitFullscreen(container);
+      glider.root.visible = false;
+      for (const t of trails) t.mesh.visible = false;
+      if (document.pointerLockElement === canvas) document.exitPointerLock();
+      hud.showMenu(
+        levels,
+        levels.map((l) => readBest(l.id)),
+        (i) => {
+          enterPlay();
+          void play(i);
+        },
+      );
+    }
+
+    async function play(index: number) {
+      hud.hideOverlay();
+      const loaded = level?.index === index;
+      if (!loaded) {
+        mode = "loading";
+        hud.setFlightVisible(false);
+        hud.showLoading(levels[index]);
+        const load = show(index);
+        hud.setLoading(progress.fraction, progress.label);
+        let current = false;
+        try {
+          current = await load;
+        } catch (err) {
+          console.error("glide: level failed to load", err);
+          hud.hideLoading();
+          openMenu();
+          return;
+        }
+        if (!current) return;
+        report(STAGES.warmup.from, STAGES.warmup.label);
+      }
+      startRun();
+      if (!loaded) {
+        // A couple of real frames from the start camera behind the loading screen: anything compileAsync
+        // could not predict (render target resizes, first-use uploads) is paid here, not in flight.
+        await nextFrame();
+        await nextFrame();
+        report(1, STAGES.warmup.label);
+        hud.hideLoading();
+        // Esc during loading left fullscreen; resuming from pause is the gesture that re-enters it.
+        if (fullscreenLost) pause();
+      }
+    }
+
+    function startRun() {
+      if (!level) return;
+      const c = level.course;
+      const t = c.start.tangent;
+      run.flight = createFlightState(c.start.position, Math.atan2(-t.x, -t.z));
+      run.flight.pitch = Math.asin(THREE.MathUtils.clamp(t.y, -1, 1));
+      run.ringStates = c.rings.map((_, i) => (i === 0 ? "next" : "pending"));
+      run.usedSpecials = c.specials.map(() => false);
+      Object.assign(run, {
+        nextRing: 0,
+        ringsPassed: 0,
+        score: 0,
+        time: 0,
+        progress: 0,
+        countdown: 3,
+        knockCooldown: 0,
+        offCourse: 0,
+        crashTimer: 0,
+        doneTimer: 0,
+        shake: 0,
+        fovKick: 0,
+      });
+      stick.x = 0;
+      stick.y = 0;
+      level.visuals.reset();
+      hud.hideOverlay();
+      hud.setLevel(level.def, c.rings.length);
+      run.ringStates.forEach((s, i) => hud.setPip(i, s));
+      hud.setFlightVisible(true);
+      glider.root.visible = true;
+      glider.root.rotation.set(0, 0, 0);
+      for (const tr of trails) {
+        tr.mesh.visible = true;
+        tr.reset(c.start.position);
+      }
+      syncGlider();
+      camera.position.copy(c.start.position).addScaledVector(t, -14).add(new THREE.Vector3(0, 5.5, 0));
+      hud.countdown("3");
+      mode = "countdown";
+    }
+
+    // ---------- input ----------
+
+    // Every user-gesture handler funnels through here, which is what iOS needs to prompt for tilt.
+    function capturePointer() {
+      mobile.requestTilt();
+      if (mobile.active || document.pointerLockElement === canvas) return;
+      try {
+        Promise.resolve(canvas.requestPointerLock()).catch(() => {});
+      } catch {
+        // Pointer lock unsupported: absolute cursor steering still works.
+      }
+    }
+
+    const onMouseMove = (e: MouseEvent) => {
+      // Touch taps emit compatibility mouse events that would yank the absolute-cursor stick.
+      if (mobile.active || (mode !== "flying" && mode !== "countdown")) return;
+      if (document.pointerLockElement === canvas) {
+        stick.x += e.movementX * STICK_SENSITIVITY;
+        stick.y -= e.movementY * STICK_SENSITIVITY;
+      } else {
+        const rect = canvas.getBoundingClientRect();
+        const reach = Math.min(rect.width, rect.height) * 0.3;
+        stick.x = (e.clientX - rect.left - rect.width / 2) / reach;
+        stick.y = -(e.clientY - rect.top - rect.height / 2) / reach;
+      }
+      const len = Math.hypot(stick.x, stick.y);
+      if (len > 1) {
+        stick.x /= len;
+        stick.y /= len;
+      }
+    };
+
+    const onCanvasClick = () => {
+      if (mode === "flying" || mode === "countdown") capturePointer();
+    };
+
+    function pause() {
+      if (mode !== "flying" && mode !== "countdown") return;
+      pausedFrom = mode;
+      mode = "paused";
+      hud.showPause({
+        resume: () => {
+          hud.hideOverlay();
+          mode = pausedFrom;
+          enterPlay();
+        },
+        restart: () => {
+          enterPlay();
+          startRun();
+        },
+        menu: openMenu,
+      });
+    }
+
+    const onPointerLockChange = () => {
+      if (document.pointerLockElement !== canvas) pause();
+    };
+
+    const stopFullscreenWatch = onFullscreenChange(() => {
+      if (!wantFullscreen || isFullscreen(container)) return;
+      fullscreenLost = true;
+      // The pause overlay needs a visible cursor to click "resume", which re-enters fullscreen.
+      if (document.pointerLockElement === canvas) document.exitPointerLock();
+      pause();
+    });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === "KeyR" && level && mode !== "menu" && mode !== "loading") {
+        enterPlay();
+        startRun();
+      } else if (e.code === "Escape" && document.pointerLockElement !== canvas) {
+        if (mode === "paused") {
+          hud.hideOverlay();
+          mode = pausedFrom;
+        } else {
+          pause();
+        }
+      }
+    };
+
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("keydown", onKeyDown);
+    canvas.addEventListener("click", onCanvasClick);
+    document.addEventListener("pointerlockchange", onPointerLockChange);
+
+    // ---------- run events ----------
+
+    function setRing(i: number, state: RingState) {
+      run.ringStates[i] = state;
+      level?.visuals.setRing(i, state);
+      hud.setPip(i, state);
+    }
+
+    function advanceRing(missed: boolean) {
+      setRing(run.nextRing, missed ? "missed" : "passed");
+      run.nextRing++;
+      if (run.nextRing < run.ringStates.length) setRing(run.nextRing, "next");
+    }
+
+    function finish(crashed: boolean) {
+      if (!level) return;
+      const def = level.def;
+      const total = level.course.rings.length;
+      const success = !crashed && run.ringsPassed >= def.quota;
+      let score = run.score;
+      if (success) score += Math.max(0, Math.round((def.par - run.time) * 20));
+      let stars = 0;
+      if (success) {
+        stars = 1;
+        if (run.ringsPassed >= def.quota + Math.ceil((total - def.quota) / 2)) stars++;
+        if (run.ringsPassed === total) stars++;
+      }
+      run.score = score;
+      const best = readBest(def.id);
+      const newBest = success && (score > best.score || stars > best.stars);
+      if (newBest) writeBest(def.id, Math.max(score, best.score), Math.max(stars, best.stars));
+
+      let title = "Not enough rings";
+      let reason = `You threaded ${run.ringsPassed} of the ${def.quota} rings needed.`;
+      if (crashed) {
+        title = "Crashed";
+        reason = run.crashReason;
+      } else if (success) {
+        title = stars === 3 ? "Flawless" : "Nice flying";
+        reason = `${run.ringsPassed} of ${total} rings in ${run.time.toFixed(1)}s.`;
+      }
+
+      if (document.pointerLockElement === canvas) document.exitPointerLock();
+      hud.setFlightVisible(false);
+      hud.showResult(
+        {
+          success,
+          title,
+          reason,
+          rings: run.ringsPassed,
+          total,
+          quota: def.quota,
+          time: run.time,
+          score,
+          stars,
+          best: Math.max(best.score, newBest ? score : 0),
+          newBest,
+          hasNext: level.index < levels.length - 1,
+        },
+        {
+          retry: () => {
+            enterPlay();
+            startRun();
+          },
+          next: () => {
+            enterPlay();
+            void play((level?.index ?? 0) + 1);
+          },
+          menu: openMenu,
+        },
+      );
+    }
+
+    function crash(reason: string) {
+      run.crashReason = reason;
+      run.crashTimer = 1.4;
+      run.shake = 1.4;
+      mode = "crashed";
+      hud.toast("CRASH", "#ff6b6b");
+    }
+
+    // ---------- simulation ----------
+
+    const prev = new THREE.Vector3();
+    const tmp = new THREE.Vector3();
+    const hit = new THREE.Vector3();
+
+    /** Distance from the ring centre where the segment prev→cur crosses its plane forwards, or null. */
+    function crossing(center: THREE.Vector3, normal: THREE.Vector3, cur: THREE.Vector3) {
+      const d0 = tmp.copy(prev).sub(center).dot(normal);
+      const d1 = hit.copy(cur).sub(center).dot(normal);
+      if (!(d0 < 0 && d1 >= 0)) return null;
+      hit.copy(prev).lerp(cur, d0 / (d0 - d1));
+      return hit.distanceTo(center);
+    }
+
+    function stepRun(dt: number) {
+      if (!level) return;
+      const f = run.flight;
+      const { course, world, terrain } = level;
+      prev.copy(f.position);
+
+      env.wind.set(0, 0, 0);
+      env.drag = 0;
+      run.knockCooldown -= dt;
+      for (const h of world.hazards) {
+        if (h.kind === "wind") {
+          if (volumeHit(h.volume, f.position, 0)) env.wind.add(h.accel);
+        } else if (h.kind === "slow") {
+          if (volumeHit(h.volume, f.position, 0)) env.drag += h.drag;
+        } else if (run.knockCooldown <= 0 && h.position.distanceTo(f.position) < h.radius + FLIGHT.radius) {
+          tmp.copy(f.position).sub(h.position).normalize();
+          f.impulse.addScaledVector(tmp, 26).y += 5;
+          f.speed *= 0.7;
+          run.knockCooldown = 0.8;
+          run.shake = 1;
+          hud.toast("BONK!", "#ff9b9b");
+        }
+      }
+
+      stepFlight(f, stick, dt, env);
+      run.time += dt;
+
+      const near = course.nearest(f.position, run.progress);
+      run.progress = near.index;
+
+      for (let i = run.nextRing; i < Math.min(run.nextRing + 3, course.rings.length); i++) {
+        const ring = course.rings[i];
+        const d = crossing(ring.position, ring.normal, f.position);
+        if (d === null || d > ring.radius) continue;
+        while (run.nextRing < i) advanceRing(true);
+        const perfect = d < ring.radius * 0.35;
+        run.ringsPassed++;
+        run.score += perfect ? 150 : 100;
+        hud.toast(perfect ? "PERFECT +150" : "+100", perfect ? "#ffe066" : "#ffffff");
+        advanceRing(false);
+        if (perfect) level.visuals.perfect(i);
+        break;
+      }
+      const spr = course.samplesPerSegment;
+      while (run.nextRing < course.rings.length && run.progress > course.rings[run.nextRing].sample + spr * 0.45) {
+        advanceRing(true);
+        hud.toast("MISSED", "#ff7b7b");
+      }
+
+      course.specials.forEach((s, i) => {
+        if (run.usedSpecials[i] || s.position.distanceToSquared(f.position) > 900) return;
+        const d = crossing(s.position, s.normal, f.position);
+        if (d === null || d > s.radius + 1) return;
+        run.usedSpecials[i] = true;
+        level?.visuals.useSpecial(i);
+        run.score += 25;
+        if (s.kind === "boost") {
+          f.speed = Math.min(Math.max(f.speed + 24, 55), FLIGHT.maxSpeed);
+          run.fovKick = 1;
+          hud.toast("BOOST", "#5ef0ff");
+        } else if (s.kind === "lift") {
+          f.impulse.y += 26;
+          f.speed += 4;
+          hud.toast("LIFT", "#7dff95");
+        } else {
+          f.lock = 0.9;
+          f.lockYaw = Math.atan2(-s.normal.x, -s.normal.z);
+          f.lockPitch = Math.asin(THREE.MathUtils.clamp(s.normal.y, -1, 1));
+          f.speed = Math.max(f.speed, 46);
+          f.impulse.addScaledVector(s.normal, 10);
+          run.fovKick = 0.7;
+          hud.toast("LAUNCH", "#ff7ae6");
+        }
+        run.shake = Math.max(run.shake, 0.35);
+      });
+
+      const ground = terrain.ground(f.position.x, f.position.z);
+      if (f.position.y - ground < FLIGHT.radius * 0.6) {
+        crash(level.def.terrain.water && ground <= level.def.terrain.water.level + 0.01 ? "Splash! You glided into the water." : "You ran out of sky.");
+        return;
+      }
+      if (world.colliders.hits(f.position, FLIGHT.radius)) {
+        crash("You clipped the scenery.");
+        return;
+      }
+
+      run.offCourse = near.distance > OFF_COURSE_FAIL ? run.offCourse + dt : 0;
+      if (run.offCourse > 2) {
+        crash("You strayed too far from the course.");
+        return;
+      }
+
+      const end = course.finish;
+      const finishD = crossing(end.position, end.tangent, f.position);
+      if ((finishD !== null && finishD < 40) || run.progress >= course.samples.length - 2) {
+        while (run.nextRing < course.rings.length) advanceRing(true);
+        mode = "done";
+        run.doneTimer = level.runtime.landing ? 1.6 : 0.9;
+        hud.toast(level.runtime.landing ? "TOUCHDOWN" : "FINISH", "#ffffff");
+      }
+    }
+
+    // ---------- presentation ----------
+
+    const fwd = new THREE.Vector3();
+    const look = new THREE.Vector3();
+    const desired = new THREE.Vector3();
+    const tipWorld = new THREE.Vector3();
+    const upWorld = new THREE.Vector3();
+    const projected = new THREE.Vector3();
+
+    function syncGlider() {
+      const f = run.flight;
+      glider.root.position.copy(f.position);
+      glider.root.rotation.set(f.pitch, f.yaw, f.roll);
+      glider.root.updateMatrixWorld(true);
+    }
+
+    function placeMenuCamera(t: number) {
+      if (!level) return;
+      const s = level.def.showcase;
+      const a = t * 0.05;
+      camera.position.set(s.center[0] + Math.sin(a) * s.radius, s.center[1] + s.height, s.center[2] + Math.cos(a) * s.radius);
+      camera.lookAt(s.center[0], s.center[1], s.center[2]);
+      if (camera.fov !== 60) {
+        camera.fov = 60;
+        camera.updateProjectionMatrix();
+      }
+      sun.target.position.set(...s.center);
+    }
+
+    function chaseCamera(dt: number) {
+      if (!level) return;
+      const f = run.flight;
+      headingOf(f.yaw, f.pitch * 0.5, fwd);
+      desired.copy(f.position).addScaledVector(fwd, -13);
+      desired.y += 5.5;
+      camera.position.lerp(desired, 1 - Math.exp(-9 * dt));
+      const floor = level.terrain.ground(camera.position.x, camera.position.z) + 2;
+      if (camera.position.y < floor) camera.position.y = floor;
+      if (run.shake > 0) {
+        camera.position.x += (Math.random() - 0.5) * run.shake * 0.8;
+        camera.position.y += (Math.random() - 0.5) * run.shake * 0.8;
+        run.shake = Math.max(0, run.shake - dt * 2);
+      }
+      look.copy(f.position).addScaledVector(fwd, 22);
+      look.y += 2.5;
+      camera.lookAt(look);
+      camera.rotateZ(f.roll * 0.3);
+
+      run.fovKick = Math.max(0, run.fovKick - dt * 1.2);
+      const speedT = THREE.MathUtils.clamp((f.speed - FLIGHT.cruise) / 50, 0, 1);
+      const fov = 68 + speedT * 22 + run.fovKick * 10;
+      camera.fov += (fov - camera.fov) * (1 - Math.exp(-4 * dt));
+      camera.updateProjectionMatrix();
+      sun.target.position.copy(f.position);
+    }
+
+    function updateTrails() {
+      const f = run.flight;
+      upWorld.set(0, 1, 0).transformDirection(glider.root.matrixWorld);
+      const strength = THREE.MathUtils.smoothstep(f.speed, 35, 70) * 0.7 + 0.04;
+      trails.forEach((t, i) => {
+        tipWorld.copy(WINGTIPS[i]).applyMatrix4(glider.root.matrixWorld);
+        t.push(tipWorld, upWorld, 0.14);
+        t.strength.value = mode === "crashed" ? 0 : strength;
+      });
+    }
+
+    function updateHud() {
+      if (!level) return;
+      const f = run.flight;
+      const course = level.course;
+      const target = course.rings[run.nextRing]?.position ?? course.finish.position;
+      projected.copy(target).applyMatrix4(camera.matrixWorldInverse);
+      const behind = projected.z > 0;
+      projected.copy(target).project(camera);
+      let x = (projected.x * 0.5 + 0.5) * viewW;
+      let y = (-projected.y * 0.5 + 0.5) * viewH;
+      if (behind) {
+        x = viewW - x;
+        y = viewH - y;
+      }
+      const margin = 48;
+      const offscreen = behind || x < margin || x > viewW - margin || y < margin || y > viewH - margin;
+      let angle = 0;
+      if (offscreen) {
+        const dx = x - viewW / 2;
+        const dy = y - viewH / 2;
+        const s = Math.min((viewW / 2 - margin) / Math.max(Math.abs(dx), 1e-3), (viewH / 2 - margin) / Math.max(Math.abs(dy), 1e-3));
+        x = viewW / 2 + dx * s;
+        y = viewH / 2 + dy * s;
+        angle = Math.atan2(dy, dx);
+      }
+
+      const altitude = f.position.y - level.terrain.ground(f.position.x, f.position.z);
+      const offCourse = course.nearest(f.position, run.progress).distance > OFF_COURSE_WARN;
+      let warning: string | null = null;
+      if (mode === "flying") {
+        if (altitude < 14 && f.velocity.y < -5) warning = "Pull up";
+        else if (f.stalled) warning = "Stall — dive to recover";
+        else if (offCourse) warning = "Off course";
+        else if (env.wind.y < 0) warning = "Downdraft";
+        else if (env.drag > 0) warning = "Sticky!";
+      }
+
+      hud.update({
+        rings: run.ringsPassed,
+        score: run.score,
+        time: run.time,
+        speed: f.velocity.length() || f.speed,
+        altitude,
+        stick,
+        marker: mode === "flying" || mode === "countdown" ? { x, y, offscreen, angle, distance: f.position.distanceTo(target) } : null,
+        warning,
+      });
+    }
+
+    let last = performance.now();
+    renderer.setAnimationLoop((now: number) => {
+      const dt = Math.min((now - last) / 1000, 1 / 20);
+      last = now;
+      mobile.update(dt);
+
+      if (level && mode !== "paused" && mode !== "loading") {
+        levelTime += dt;
+        level.runtime.update?.(levelTime, dt);
+        level.visuals.update(dt, levelTime);
+      }
+
+      if (mode === "menu" || mode === "loading") {
+        placeMenuCamera(levelTime);
+      } else if (mode === "countdown") {
+        const before = Math.ceil(run.countdown);
+        run.countdown -= dt;
+        const after = Math.ceil(run.countdown);
+        if (run.countdown <= 0) {
+          mode = "flying";
+          hud.countdown(null);
+          hud.toast("GLIDE!", "#ffffff");
+        } else if (after !== before) {
+          hud.countdown(String(after));
+        }
+        run.flight.position.y += Math.sin(levelTime * 3) * 0.01;
+        syncGlider();
+        chaseCamera(dt);
+      } else if (mode === "flying") {
+        stepRun(dt);
+        syncGlider();
+        chaseCamera(dt);
+      } else if (mode === "crashed") {
+        const f = run.flight;
+        f.velocity.multiplyScalar(Math.exp(-2.5 * dt)).y -= 20 * dt;
+        f.position.addScaledVector(f.velocity, dt);
+        const g = level ? level.terrain.ground(f.position.x, f.position.z) + 0.5 : -Infinity;
+        if (f.position.y < g) f.position.y = g;
+        f.roll += dt * 6;
+        f.pitch -= dt * 2;
+        syncGlider();
+        chaseCamera(dt);
+        run.crashTimer -= dt;
+        if (run.crashTimer <= 0) {
+          mode = "done";
+          run.doneTimer = -1;
+          finish(true);
+        }
+      } else if (mode === "done") {
+        if (run.doneTimer > 0) {
+          const landing = level?.runtime.landing;
+          if (landing) {
+            // Flare and settle onto the level's landing spot instead of gliding on through.
+            const f = run.flight;
+            f.position.lerp(landing, 1 - Math.exp(-2.4 * dt));
+            f.pitch += (0.12 - f.pitch) * (1 - Math.exp(-3 * dt));
+            f.roll *= Math.exp(-4 * dt);
+          } else {
+            stepFlight(run.flight, { x: 0, y: 0.1 }, dt, { wind: env.wind.set(0, 0, 0), drag: 0 });
+          }
+          syncGlider();
+          chaseCamera(dt);
+          run.doneTimer -= dt;
+          if (run.doneTimer <= 0) finish(false);
+        }
+      }
+
+      if (mode !== "menu" && mode !== "loading") {
+        updateTrails();
+        if (mode !== "done" || run.doneTimer > 0) updateHud();
+      }
+
+      if (level) {
+        level.guide.update(dt, run.flight.position, run.progress, run.nextRing, mode === "flying" || mode === "countdown");
+        level.particles.center.value.copy(camera.position);
+        sun.position.copy(sun.target.position).addScaledVector(sunDir, 400);
+      }
+      if (busy) return;
+      pipeline.render();
+      pipelineRendered = true;
+      afterRender?.();
+    });
+
+    // ---------- dev: menu preview capture (see capture.ts) ----------
+
+    let afterRender: (() => void) | null = null;
+
+    async function capturePreview(id: string) {
+      const index = levels.findIndex((l) => l.id === id);
+      if (index < 0) throw new Error(`No level with id "${id}"`);
+      if (!(await show(index))) throw new Error("Level load was superseded");
+      mode = "menu";
+      glider.root.visible = false;
+      for (const t of trails) t.mesh.visible = false;
+      let frames = 0;
+      return new Promise<string>((resolve, reject) => {
+        afterRender = () => {
+          // Pin the orbit to its opening angle so every capture of a level frames the same shot.
+          levelTime = 0;
+          if (++frames < 30) return;
+          afterRender = null;
+          grabPreview(canvas).then(resolve, reject);
+        };
+      });
+    }
+
+    const captureId = previewCaptureId();
+    if (captureId !== null) {
+      window.__glidePreview = capturePreview(captureId);
+      window.__glidePreview.catch((err) => console.error("glide preview capture failed:", err));
+    } else {
+      // The menu is usable at once; the first course loads behind it as the live backdrop, and a pick
+      // of that course joins the in-flight load instead of starting over.
+      openMenu();
+      show(0).catch((err) => console.error("glide: level failed to load", err));
+    }
+
+    return {
+      resize(w, h) {
+        viewW = w;
+        viewH = h;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+      },
+      dispose() {
+        renderer.setAnimationLoop(null);
+        pending?.abort.abort();
+        stopFullscreenWatch();
+        exitFullscreen(container);
+        window.removeEventListener("mousemove", onMouseMove);
+        window.removeEventListener("keydown", onKeyDown);
+        canvas.removeEventListener("click", onCanvasClick);
+        document.removeEventListener("pointerlockchange", onPointerLockChange);
+        if (document.pointerLockElement === canvas) document.exitPointerLock();
+        unload();
+        glider.dispose();
+        for (const t of trails) t.dispose();
+        hud.dispose();
+        mobile.dispose();
+        bloomPass.dispose();
+        aoPass.dispose();
+        scenePass.dispose();
+        pipeline.dispose();
+      },
+    };
+  },
+};
+
+export default glide;

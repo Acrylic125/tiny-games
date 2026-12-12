@@ -12,6 +12,12 @@ export interface GameMeta {
 
 export const games = [
   {
+    slug: "glide",
+    title: "glide",
+    description: "Paraglide through 3D obstacle courses: thread rings in order, ride boosts and updrafts, dodge hazards.",
+    controls: "Mouse to steer (click to capture) · R restart · Esc pause",
+  },
+  {
     slug: "sandbox",
     title: "Sandbox",
     description: "WebGPU smoke test: a TSL-shaded shape you can spin. Replace once real games land.",
