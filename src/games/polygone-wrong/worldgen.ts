@@ -2,6 +2,7 @@ import { add, cellToWorld, distance, key, neighbours, plotCells, plotCentreCell,
 import {
   BIOMES,
   BUILDS,
+  DAY,
   PLAYER,
   newId,
   occupiedCells,
@@ -145,7 +146,8 @@ export function createWorld(seed: number) {
     rng: { seed, state: seed },
     nextId: 0,
     scene: "overworld",
-    time: { day: 1, phase: "day", phaseTime: 0 },
+    // The first day starts in the afternoon: two minutes to look around before the first night, not five.
+    time: { day: 1, phase: "day", phaseTime: DAY.daySeconds - 120 },
     plots: {},
     builds: {},
     resources: {},

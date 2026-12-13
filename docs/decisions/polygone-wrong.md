@@ -27,7 +27,7 @@ Player cannot attack: turrets and walls do the fighting. Art: bright, soft, toy-
 
 ## Player
 - Move: WASD / arrows on desktop; virtual joystick on touch, forced landscape (rotate-to-landscape overlay
-  when portrait). Interact: `E` / on-screen button, acts on nearest interactable within 1.5 cells.
+  when portrait). Interact: `F` / on-screen button (with nothing in reach, `F` eats the selected food), acts on nearest interactable within 1.5 cells.
 - Health 10, Hunger 10. Hunger −0.01 per cell of distance walked. Eating restores hunger; overflow heals.
   Hunger 0 → lose 0.1 health per cell walked (spec gap, decided here).
 - Target priority 2. Hotbar of 5 slots (1–5 keys / tap) + unlimited backpack. Starts with Pickaxe, Axe.
@@ -165,7 +165,7 @@ Copper source (spec gap, decided here): mines contain stone ores and a rarer cop
   `hudSlot(ctx.overlay, "clock" | "checkpoint")` returns a find-or-create container (`[data-hud-slot=clock]` top
   centre, `[data-hud-slot=checkpoint]` top right) for other systems' HUD pieces; the containers are
   `pointer-events: none`, so interactive children add `pointer-events-auto`. The vitals card sits top-left and the
-  hotbar bottom-centre; keys used by the HUD: 1–5, B (backpack), F (eat), Esc (close backpack).
+  hotbar bottom-centre; keys used by the HUD: 1–5, E (backpack), Esc (close backpack); F is interact-or-eat in player.ts.
 - Building: `placement.ts` (rules, build mode UI, ghost, territory borders), `builds.ts` (`damageBuild`, hp bars,
   debris, `createBars`, `buildCentre`), `turret.ts`, `farm.ts`.
 - Day/night & combat: `daynight.ts` (clock, lighting, HUD clock), `spawning.ts` (pure wave helpers), `targeting.ts`
@@ -182,3 +182,27 @@ Copper source (spec gap, decided here): mines contain stone ores and a rarer cop
 - `GameCtx.paused`: while true the loop skips every system's `update`; the view still syncs and renders.
 - Tests: `node --test src/games/polygone-wrong/*.test.mjs` (`resolve-ts.mjs` adds `.ts` to relative imports).
 - Assets: `public/games/polygone-wrong/*.glb`, built by `src/games/polygone-wrong/blender/*.py` + `build.sh`.
+
+## Playtest fixes (2026-12-13)
+- **Monsters hard to see:** camera view height 20 → 15, enemies drawn at 1.35× with a red ground ring, and
+  off-screen enemies get an arrow on the screen edge (`enemy-view.ts`). Waves start 6 s into the night and are
+  `day + 1` strong (capped at 6), so night 1 visibly has monsters.
+- **HUD too small:** the overlay redefines Tailwind's `--spacing` and `--text-*` (`index.ts`), scaling every
+  HUD panel together: about 1.6× on a large desktop window and unchanged on a phone held landscape. Use Tailwind
+  scale classes (not px) in HUD code so they follow.
+- **Keys:** F interacts (or eats when nothing is in reach), E toggles the backpack.
+- **Diagonal moves stalling on obstacles:** collision now tries the step rotated up to ±69° (scaled by its forward
+  share) instead of world-axis-only slides, which were diagonals on screen and dead-ended against hex edges.
+- `?debug` exposes the live `GameCtx` as `window.polygone` for scripted browser checks.
+- **Still no monsters (second pass):** measured over a natural dusk, night 1 spawned 2 enemies per 40 s wave and
+  the pre-loaded turrets killed each wave ~4 s after it came on screen. Now: waves every 20 s of `day + 2`
+  (cap 8, 30 alive), spawned on the far half of ring plots so they visibly walk in; the clock shows
+  "N monsters · N slain" at night; day 1 starts with 2 minutes of daylight left (later days are the full 5).
+  Fixed `enemies.ts` reading the wave index from a daytime clock at startup, which would have skipped waves.
+- World-anchored DOM (interact prompt, item pops, off-screen arrows) scales with camera zoom (`rig.zoom`);
+  hp/ammo bars are world meshes and already did.
+- **Build options menu:** F on a turret opens `hud/options.ts`, a panel docked on the left (title, stats, actions)
+  instead of loading stone directly. Turret actions: Load stone, and a disabled Upgrade ("Coming soon") that
+  reserves the slot for upgrades. Other builds can open the same panel by returning an `OptionsView`.
+- The interact prompt now scales about its bottom-centre (`transform-origin: 50% 100%`), so zooming doesn't
+  slide it off its target.

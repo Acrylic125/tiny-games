@@ -1,4 +1,4 @@
-import { cellToPlot, cellToWorld, distance, key, neighbours, plotCells, spiral, worldToCell, type Axial } from "./hex";
+import { cellToPlot, cellToWorld, distance, key, neighbours, plotCells, plotCentreCell, spiral, worldToCell, type Axial } from "./hex";
 import { BIOMES, ENEMIES, newId, type EnemyType, type GameState } from "./state";
 import { walkMap } from "./walkable";
 import { pick, random } from "./worldgen";
@@ -9,17 +9,17 @@ import { pick, random } from "./worldgen";
  */
 export const SPAWN = {
   /** Seconds into the night before the first wave, so dusk reads before anything arrives. */
-  firstWave: 12,
-  waveInterval: 40,
-  maxPerWave: 6,
-  maxAlive: 24,
+  firstWave: 6,
+  waveInterval: 20,
+  maxPerWave: 8,
+  maxAlive: 30,
   /** Ring (in cells) around the player for the extra spawn when they stand on an unclaimed plot. */
   nearPlayer: { min: 3, max: 5 },
 };
 
-/** Day 1: 1 per wave (~8 a night), +1 per day, capped. */
+/** Day 1: 3 per wave (~45 a night), +1 per day, capped. */
 export function waveSize(day: number) {
-  return Math.min(day, SPAWN.maxPerWave);
+  return Math.min(day + 2, SPAWN.maxPerWave);
 }
 
 /** Which wave the night is on at `phaseTime` (−1 before the first). */
@@ -72,7 +72,17 @@ export function spawnWave(state: GameState, count: number) {
   };
 
   const ring = spawnPlots(state);
-  for (let i = 0; i < count && ring.length > 0; i++) place(plotCells(pick(state.rng, ring).coord));
+  const claimed = Object.values(state.plots)
+    .filter((plot) => plot.claimed)
+    .map((plot) => plotCentreCell(plot.coord));
+  // Spawn on the far side of a ring plot, so enemies are seen walking in rather than popping up inside turret range.
+  const outer = (cells: Axial[]) => {
+    if (cells.length === 0) return cells;
+    const reach = cells.map((c) => Math.min(...claimed.map((k) => distance(c, k))));
+    const far = Math.max(...reach);
+    return cells.filter((_, i) => reach[i] >= far - 2);
+  };
+  for (let i = 0; i < count && ring.length > 0; i++) place(outer(plotCells(pick(state.rng, ring).coord).filter(free)));
 
   if (p.scene === "overworld") {
     const here = worldToCell(p.pos.x, p.pos.z);

@@ -9,7 +9,8 @@ import {
 } from "./hex";
 import { registerInteractions } from "./interactions";
 import { count, removeItem } from "./inventory";
-import { TURRET, type EnemyState, type GameState } from "./state";
+import { createOptionsPanel } from "./hud/options";
+import { BUILDS, TURRET, type EnemyState, type GameState } from "./state";
 
 /** Nearest live enemy within range of a turret at `from`, or null. Enemies only exist in the overworld. */
 export function turretTarget(state: GameState, from: World) {
@@ -61,31 +62,59 @@ export const createTurrets: SystemFactory = (ctx) => {
   /** Head yaw relative to the turret body, kept here so the head eases between targets. */
   const headYaw = new Map<string, number>();
 
+  const options = createOptionsPanel(ctx);
   const offInteractions = registerInteractions((c) => {
     const { state } = c;
     if (state.player.scene !== "overworld") return [];
     return Object.values(state.builds)
       .filter((b) => b.type === "turret")
       .map((b) => {
-        const stone = count(state.player, "stone");
-        let reason: string | undefined;
-        if (b.ammo >= TURRET.maxAmmo) {
-          reason = "Full";
-        } else if (stone === 0) {
-          reason = "No stone";
-        }
+        const pos = cellToWorld(b.anchor);
         return {
           id: b.id,
-          label: `Load stone (${b.ammo}/${TURRET.maxAmmo})`,
-          pos: cellToWorld(b.anchor),
-          enabled: reason === undefined,
-          reason,
+          label: options.isOpen(b.id) ? "Close" : `Turret · ${b.ammo}/${TURRET.maxAmmo} ammo`,
+          pos,
+          enabled: true,
           run() {
-            loadAmmo(c.state, b.id);
+            options.toggle(b.id, pos, () => turretOptions(c.state, b.id));
           },
         };
       });
   });
+
+  function turretOptions(state: GameState, id: string) {
+    const turret = state.builds[id];
+    if (!turret) return null;
+    const stone = count(state.player, "stone");
+    let loadReason: string | undefined;
+    if (turret.ammo >= TURRET.maxAmmo) {
+      loadReason = "Full";
+    } else if (stone === 0) {
+      loadReason = "No stone";
+    }
+    return {
+      title: "Turret",
+      stats: [
+        ["Health", `${Math.ceil(turret.hp)}/${BUILDS.turret.hp}`],
+        ["Ammo", `${turret.ammo}/${TURRET.maxAmmo}`],
+        ["Damage", `${TURRET.damage} every ${TURRET.interval}s`],
+        ["Range", `${TURRET.range} cells`],
+      ] satisfies [string, string][],
+      options: [
+        {
+          label: "Load stone",
+          detail: `+${Math.min(stone, TURRET.maxAmmo - turret.ammo)}`,
+          enabled: loadReason === undefined,
+          reason: loadReason,
+          run() {
+            loadAmmo(ctx.state, id);
+          },
+        },
+        // Placeholder so the menu's shape is settled before upgrades exist.
+        { label: "Upgrade", enabled: false, reason: "Coming soon", run() {} },
+      ],
+    };
+  }
 
   function clearPellets() {
     for (const p of pellets) ctx.scene.remove(p.mesh);
@@ -99,6 +128,7 @@ export const createTurrets: SystemFactory = (ctx) => {
   return {
     update(dt) {
       const { state } = ctx;
+      options.update();
       for (const b of Object.values(state.builds)) {
         if (b.type !== "turret") continue;
         const pos = cellToWorld(b.anchor);
@@ -173,6 +203,7 @@ export const createTurrets: SystemFactory = (ctx) => {
       }
     },
     dispose() {
+      options.dispose();
       offInteractions();
       offReplaced();
       clearPellets();

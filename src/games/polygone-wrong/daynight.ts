@@ -123,7 +123,7 @@ export const createDayNight: SystemFactory = (ctx) => {
   label.className = "flex flex-col leading-tight";
   const title = document.createElement("span");
   const sub = document.createElement("span");
-  sub.className = "text-[11px] font-semibold tabular-nums text-white/75";
+  sub.className = "text-[calc(var(--spacing)*2.75)] font-semibold tabular-nums text-white/75";
   const track = document.createElement("div");
   track.className = "h-1.5 w-16 overflow-hidden rounded-full bg-white/20";
   const fill = document.createElement("div");
@@ -133,6 +133,12 @@ export const createDayNight: SystemFactory = (ctx) => {
   clock.append(icon, label, track);
   ctx.overlay.append(clock);
   let shown = "";
+  // Turrets usually kill a wave just as it comes on screen, so the clock tallies the night to show it happening.
+  let slain = 0;
+  const offKilled = ctx.events.on("enemy:killed", () => slain++);
+  const offDuskTally = ctx.events.on("day:dusk", () => {
+    slain = 0;
+  });
 
   function renderClock(time: GameState["time"]) {
     const length = time.phase === "day" ? DAY.daySeconds : DAY.nightSeconds;
@@ -141,11 +147,16 @@ export const createDayNight: SystemFactory = (ctx) => {
     let phaseName = "Day";
     if (time.phase === "night") phaseName = "Night";
     else if (left <= 50) phaseName = "Dusk soon";
-    const text = `${time.day}|${phaseName}|${formatClock(left)}`;
+    const alive = Object.keys(ctx.state.enemies).length;
+    const text = `${time.day}|${phaseName}|${formatClock(left)}|${alive}|${slain}`;
     if (text === shown) return;
     shown = text;
     title.textContent = `Day ${time.day} · ${phaseName}`;
-    sub.textContent = time.phase === "day" ? `${formatClock(left)} until night` : `${formatClock(left)} until dawn`;
+    if (time.phase === "day") {
+      sub.textContent = `${formatClock(left)} until night`;
+    } else {
+      sub.textContent = `${formatClock(left)} until dawn · ${alive} monsters · ${slain} slain`;
+    }
     const night = time.phase === "night";
     icon.textContent = night ? "☾" : "☀";
     icon.style.background = night ? "#5c74b8" : "#f6c453";
@@ -180,6 +191,8 @@ export const createDayNight: SystemFactory = (ctx) => {
       renderClock(ctx.state.time);
     },
     dispose() {
+      offKilled();
+      offDuskTally();
       window.removeEventListener("keydown", onKey);
       clock.remove();
     },

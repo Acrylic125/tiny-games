@@ -6,7 +6,7 @@ const RING_RADIUS = 15;
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 
 /**
- * The floating "E · Chop Tree" label over the current interaction target, with a progress ring while a
+ * The floating "F · Chop Tree" label over the current interaction target, with a progress ring while a
  * timed action is held. On touch the key cap is dropped: the on-screen interact button carries the ring.
  */
 export function createPrompt(ctx: GameCtx) {
@@ -14,6 +14,8 @@ export function createPrompt(ctx: GameCtx) {
   root.className = "absolute left-0 top-0 z-10 transition-opacity duration-150";
   root.style.fontFamily = HUD_FONT;
   root.style.opacity = "0";
+  // Scale about the point that sits on the target, so zooming grows the card without sliding it off.
+  root.style.transformOrigin = "50% 100%";
   root.innerHTML = `
     <div data-ref="card" class="${CARD} flex items-center gap-2 py-1 pl-1 pr-3 whitespace-nowrap">
       <div data-ref="key" class="relative grid h-9 w-9 place-items-center">
@@ -22,11 +24,11 @@ export function createPrompt(ctx: GameCtx) {
           <circle data-ref="ring" cx="18" cy="18" r="${RING_RADIUS}" fill="none" stroke="#5fb357" stroke-width="4"
             stroke-linecap="round" stroke-dasharray="${RING_LENGTH}" stroke-dashoffset="${RING_LENGTH}" />
         </svg>
-        <span class="relative text-sm font-black">E</span>
+        <span class="relative text-sm font-black">F</span>
       </div>
       <div class="flex flex-col leading-tight">
         <span data-ref="label" class="text-sm font-extrabold"></span>
-        <span data-ref="reason" class="text-[11px] font-bold text-[#b0563a]"></span>
+        <span data-ref="reason" class="text-[calc(var(--spacing)*2.75)] font-bold text-[#b0563a]"></span>
       </div>
     </div>
   `;
@@ -51,7 +53,7 @@ export function createPrompt(ctx: GameCtx) {
       root.style.opacity = target ? "1" : "0";
       if (!target) return;
       const { x, y } = screenPos(ctx, target.pos, 2.1);
-      root.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
+      root.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%) scale(${ctx.rig.zoom})`;
       const signature = `${target.label}|${target.enabled}|${target.reason ?? ""}`;
       if (signature !== shown) {
         shown = signature;

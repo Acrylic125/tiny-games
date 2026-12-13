@@ -70,7 +70,12 @@ function face(e: EnemyState, at: World) {
  */
 export const createEnemies: SystemFactory = (ctx) => {
   const routes = new Map<string, Route>();
-  let lastWave = waveIndex(ctx.state.time.phaseTime);
+  const currentWave = () => {
+    const { time } = ctx.state;
+    if (time.phase === "night") return waveIndex(time.phaseTime);
+    return -1;
+  };
+  let lastWave = currentWave();
 
   const offDawn = ctx.events.on("day:dawn", () => {
     for (const e of Object.values(ctx.state.enemies)) {
@@ -83,8 +88,7 @@ export const createEnemies: SystemFactory = (ctx) => {
   });
   const offReplaced = ctx.events.on("state:replaced", () => {
     routes.clear();
-    const { time } = ctx.state;
-    lastWave = time.phase === "night" ? waveIndex(time.phaseTime) : -1;
+    lastWave = currentWave();
   });
 
   function flee(state: GameState, e: EnemyState, dt: number, home: World) {

@@ -30,6 +30,12 @@ const polygoneWrong: GameModule = {
 
     const overlay = document.createElement("div");
     overlay.className = "pointer-events-none absolute inset-0 select-none";
+    // Every HUD panel is sized with Tailwind's spacing and text scales, so redefining them here grows the whole
+    // HUD together: ~1.6× on a large desktop window, unchanged on a phone held landscape.
+    overlay.style.setProperty("--spacing", "clamp(0.25rem, 0.62vmin, 0.4rem)");
+    for (const [name, steps] of [["xs", 3], ["sm", 3.5], ["base", 4], ["lg", 4.5], ["xl", 5], ["2xl", 6]] as const) {
+      overlay.style.setProperty(`--text-${name}`, `calc(var(--spacing) * ${steps})`);
+    }
     container.appendChild(overlay);
 
     // Checkpoints: createCheckpoints swaps this for the autosaved run (and re-snaps the camera) when one exists.
@@ -53,6 +59,8 @@ const polygoneWrong: GameModule = {
       paused: false,
     };
     const running = systems.map((create) => create(ctx));
+    // Lets scripted browser checks read and drive the live state (`?debug` only).
+    if (new URLSearchParams(location.search).has("debug")) Object.assign(window, { polygone: ctx });
 
     let last = performance.now();
     renderer.setAnimationLoop((now: number) => {

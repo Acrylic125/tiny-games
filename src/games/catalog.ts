@@ -32,7 +32,7 @@ export const games = [
     slug: "polygone-wrong",
     title: "polygone wrong",
     description: "Defend your hex homestead: explore new plots for wood, stone and copper, then let your turrets hold the night.",
-    controls: "WASD to move · E interact · 1–5 hotbar",
+    controls: "WASD move · F interact / eat · E inventory · Q build · 1–5 hotbar",
     cta: "Start",
     courses: [
       {

@@ -20,7 +20,7 @@ export function createInput() {
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.code in MOVE_KEYS || e.code === "KeyE") {
+    if (e.code in MOVE_KEYS || e.code === "KeyF") {
       held.add(e.code);
       e.preventDefault();
     }
@@ -41,7 +41,7 @@ export function createInput() {
       let x = stick.x;
       let y = stick.y;
       for (const code of held) {
-        if (code === "KeyE") continue;
+        if (code === "KeyF") continue;
         x += MOVE_KEYS[code][0];
         y += MOVE_KEYS[code][1];
       }
@@ -50,7 +50,7 @@ export function createInput() {
       return { x, y };
     },
     interactHeld() {
-      return held.has("KeyE") || touch.button;
+      return held.has("KeyF") || touch.button;
     },
     dispose() {
       window.removeEventListener("keydown", onKeyDown);

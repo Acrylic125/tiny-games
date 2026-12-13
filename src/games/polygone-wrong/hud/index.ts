@@ -23,8 +23,8 @@ function bar(name: string, icon: string, fill: string) {
 }
 
 /**
- * Health and hunger, the 5-slot hotbar (1–5 / tap; tap the selected carrot or press F to eat), and the backpack
- * (B / button) for assigning any held item to a hotbar slot. The day/night clock and checkpoint button live in
+ * Health and hunger, the 5-slot hotbar (1–5 / tap; tap the selected carrot, or press F with nothing to interact with, to eat), and the backpack
+ * (E / button) for assigning any held item to a hotbar slot. The day/night clock and checkpoint button live in
  * the reserved slots from `hudSlot` (hud/layout.ts), not here.
  */
 export const createHud: SystemFactory = (ctx) => {
@@ -135,7 +135,7 @@ export const createHud: SystemFactory = (ctx) => {
         const n = item ? count(player, item) : 0;
         return `
           <button data-slot="${slot}" class="relative grid h-14 w-14 place-items-center rounded-xl border-2 ${ring} transition-transform duration-100 active:scale-95">
-            <span class="absolute left-1 top-0.5 text-[10px] font-black opacity-50">${slot + 1}</span>
+            <span class="absolute left-1 top-0.5 text-[calc(var(--spacing)*2.75)] font-black opacity-50">${slot + 1}</span>
             ${item ? `<img src="${iconUrl(item)}" alt="${ITEMS[item].name}" class="h-10 w-10 drop-shadow-[0_2px_0_rgba(90,60,30,0.2)]" />` : ""}
             ${item && !ITEMS[item].tool ? `<span class="absolute bottom-0 right-1 text-xs font-black tabular-nums [text-shadow:0_1px_0_#fff,1px_0_0_#fff,-1px_0_0_#fff]">${n}</span>` : ""}
           </button>`;
@@ -161,10 +161,10 @@ export const createHud: SystemFactory = (ctx) => {
           if (item === picked) ring = "border-[#5fb357] bg-[#eaf7dc] shadow-[0_3px_0_#3f7f3c]";
           return `
             <button data-item="${item}" class="relative flex flex-col items-center gap-0.5 rounded-xl border-2 ${ring} p-2 active:scale-95">
-              ${slot !== -1 ? `<span class="absolute left-1.5 top-1 rounded bg-[#5b3a1e] px-1 text-[10px] font-black text-white">${slot + 1}</span>` : ""}
+              ${slot !== -1 ? `<span class="absolute left-1.5 top-1 rounded bg-[#5b3a1e] px-1 text-[calc(var(--spacing)*2.75)] font-black text-white">${slot + 1}</span>` : ""}
               <img src="${iconUrl(item)}" alt="" class="h-10 w-10" />
               <span class="text-xs font-extrabold">${ITEMS[item].name}</span>
-              <span class="text-[11px] font-bold tabular-nums opacity-70">×${count(player, item)}</span>
+              <span class="text-[calc(var(--spacing)*2.75)] font-bold tabular-nums opacity-70">×${count(player, item)}</span>
             </button>`;
         })
         .join("");
@@ -180,7 +180,7 @@ export const createHud: SystemFactory = (ctx) => {
           .map(
             (item, slot) => `
           <button data-slot="${slot}" class="relative grid h-11 w-11 place-items-center rounded-lg border-2 border-[#ecdcbc] bg-[#fbf0da] active:scale-95">
-            <span class="absolute left-0.5 top-0 text-[10px] font-black opacity-50">${slot + 1}</span>
+            <span class="absolute left-0.5 top-0 text-[calc(var(--spacing)*2.75)] font-black opacity-50">${slot + 1}</span>
             ${item ? `<img src="${iconUrl(item)}" alt="" class="h-7 w-7 opacity-60" />` : ""}
           </button>`,
           )
@@ -212,10 +212,8 @@ export const createHud: SystemFactory = (ctx) => {
     const digit = /^Digit([1-9])$/.exec(e.code);
     if (digit && Number(digit[1]) <= PLAYER.hotbarSize) {
       select(Number(digit[1]) - 1);
-    } else if (e.code === "KeyB") {
+    } else if (e.code === "KeyE") {
       setOpen(!open);
-    } else if (e.code === "KeyF") {
-      tryEat();
     } else if (e.code === "Escape" && open) {
       setOpen(false);
     }

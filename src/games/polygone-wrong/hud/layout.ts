@@ -55,6 +55,7 @@ export function popItem(ctx: GameCtx, item: ItemId, amount: number, pos: World) 
   el.className = `${CARD} absolute left-0 top-0 flex items-center gap-1 px-2 py-1 text-sm font-extrabold`;
   el.style.fontFamily = HUD_FONT;
   el.style.translate = `${x}px ${y}px`;
+  el.style.scale = `${ctx.rig.zoom}`;
   const icon = document.createElement("img");
   icon.src = iconUrl(item);
   icon.alt = "";

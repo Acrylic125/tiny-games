@@ -6,7 +6,7 @@ import { createInput } from "./input";
 import { collectInteractions, type Interaction } from "./interactions";
 import { createJoystick } from "./joystick";
 import { ITEMS, PLAYER } from "./state";
-import { walk } from "./vitals";
+import { eat, walk } from "./vitals";
 import { walkMap } from "./walkable";
 
 const CELL = Math.sqrt(3);
@@ -16,6 +16,7 @@ const ACCEL = 16;
 const TURN = 14;
 /** Radians of leg swing per cell walked: about two steps a cell. */
 const STRIDE = Math.PI * 1.7;
+const SLIDE_ANGLES = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2];
 
 type Limbs = {
   root: THREE.Object3D;
@@ -115,13 +116,13 @@ export const createPlayer: SystemFactory = (ctx) => {
     const map = walkMap(ctx.state, player.scene);
     const from = { x: player.pos.x, z: player.pos.z };
     const step = { x: velocity.x * dt, z: velocity.z * dt };
-    // Try the whole step, then each axis alone, so the player slides along obstacles instead of sticking.
-    const candidates = [
-      { x: from.x + step.x, z: from.z + step.z },
-      { x: from.x + step.x, z: from.z },
-      { x: from.x, z: from.z + step.z },
-    ];
-    const next = candidates.find((c) => map.canStand(c));
+    // Try the whole step, then the step turned progressively further aside (shortened to its forward share),
+    // so the player slides along hex edges in any direction instead of stopping dead on a diagonal.
+    const next = SLIDE_ANGLES.map((angle) => {
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      return { x: from.x + (step.x * cos - step.z * sin) * cos, z: from.z + (step.x * sin + step.z * cos) * cos };
+    }).find((c) => map.canStand(c));
     // Starting somewhere blocked (a build placed on top of the player) must not trap them.
     if (next) {
       player.pos.x = next.x;
@@ -171,6 +172,9 @@ export const createPlayer: SystemFactory = (ctx) => {
       if (!target.enabled) prompt.deny();
       if (target.enabled) target.run?.();
     }
+    // F doubles as "use": with nothing in reach it eats the selected food, so one key covers both.
+    const selected = player.hotbar[player.selected];
+    if (!target && pressed && selected && ITEMS[selected].food > 0) eat(player);
     if (target?.enabled && target.hold && held && !holdSpent && !wantsToMove) {
       holding = target;
       progress = target.hold(dt);

@@ -73,7 +73,7 @@ export function createCheckpointUI(
     });
     const panel = el(
       "div",
-      "flex max-h-full w-full max-w-[780px] flex-col overflow-hidden rounded-[28px] bg-[#fff8ea] text-[#4a3424] shadow-[0_8px_0_#d9c4a0,0_24px_48px_rgba(0,0,0,0.3)]",
+      "flex max-h-full w-full max-w-[calc(var(--spacing)*195)] flex-col overflow-hidden rounded-[28px] bg-[#fff8ea] text-[#4a3424] shadow-[0_8px_0_#d9c4a0,0_24px_48px_rgba(0,0,0,0.3)]",
     );
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-modal", "true");

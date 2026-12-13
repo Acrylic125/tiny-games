@@ -5,7 +5,7 @@ const YAW = Math.PI / 4;
 const PITCH = (38 * Math.PI) / 180;
 const DISTANCE = 60;
 /** World units visible from the top to the bottom of the screen at zoom 1. */
-const VIEW_HEIGHT = 20;
+const VIEW_HEIGHT = 15;
 /** Higher follows tighter; per second, frame-rate independent. */
 const FOLLOW = 8;
 
