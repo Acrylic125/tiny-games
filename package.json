@@ -8,13 +8,15 @@
     "start": "next start",
     "lint": "eslint",
     "assets:glide": "sh src/games/glide/blender/build.sh",
+    "assets:polygone": "sh src/games/polygone-wrong/blender/build.sh",
     "previews:glide": "node src/games/glide/capture-previews.mjs"
   },
   "dependencies": {
     "next": "16.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
