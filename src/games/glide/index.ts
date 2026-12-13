@@ -16,6 +16,7 @@ import { createGuide } from "./guide";
 import { createHud } from "./hud";
 import { createMobileSteering } from "./mobile-steering";
 import { reachesLanding } from "./landing";
+import { calderaMist } from "./levels/caldera-mist";
 import { levels } from "./levels";
 import { createCourseVisuals, type RingState } from "./rings";
 import { createAtmosphere, createParticles } from "./sky";
@@ -192,6 +193,8 @@ const glide: GameModule = {
     }
     const bloomPass = bloom(sceneColor, 0.65, 0.45, 1.0);
     lit = lit.add(bloomPass.rgb);
+    const mist = calderaMist(camera, scenePass.getTextureNode("depth").r, lit, lowPower);
+    lit = mist.color;
     // Gentle saturation lift and vignette: pulls the eye to the glider and makes colours less flat.
     const graded = mix(vec3(luminance(lit)), lit, 1.12);
     const edge = length(screenUV.sub(0.5).mul(vec2(1.25, 1)));
@@ -1197,6 +1200,7 @@ const glide: GameModule = {
         sun.position.copy(sun.target.position).addScaledVector(sunDir, lightDistance);
       }
       if (busy) return;
+      mist.enabled.value = level?.def.id === "underworld";
       pipeline.render();
       pipelineRendered = true;
       afterRender?.();
@@ -1269,6 +1273,7 @@ const glide: GameModule = {
         fxaaPass?.dispose();
         scenePass.dispose();
         pipeline.dispose();
+        mist.dispose();
       },
     };
   },

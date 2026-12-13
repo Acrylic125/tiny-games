@@ -1,5 +1,5 @@
 import * as T from "three/webgpu";
-import { color, mix, mx_noise_float, normalView, positionWorld, smoothstep, time, vec3 } from "three/tsl";
+import { color, mix, mx_noise_float, normalView, positionWorld, smoothstep, vec3 } from "three/tsl";
 import { models, rng } from "../level";
 import type { World } from "../world";
 import { bump } from "../terrain";
@@ -126,17 +126,5 @@ export function greatCaldera(world: World, floor: number) {
   const vent = world.add(new T.Mesh(new T.CircleGeometry(84, 80), lavaSurface()));
   vent.rotation.x = -Math.PI / 2;
   vent.position.set(radius, 357, 300);
-  const heart = furnace(world, new V(radius, 483, 300));
-  const mist = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.AdditiveBlending });
-  const cloud = mx_noise_float(p.mul(0.016).add(vec3(time.mul(0.08), 0, 0)));
-  mist.colorNode = mix(color("#ff4113"), color("#9a63d7"), smoothstep(70, 330, p.y));
-  mist.opacityNode = smoothstep(0.62, -0.38, cloud).mul(0.13);
-  const layer = new T.CircleGeometry(outer, 96);
-  for (const h of [57, 84, 162, 281, 375]) {
-    const bank = world.add(new T.Mesh(layer, mist));
-    bank.rotation.x = -Math.PI / 2;
-    bank.position.set(radius, h, 300);
-    bank.castShadow = false;
-  }
-  return heart;
+  return furnace(world, new V(radius, 483, 300));
 }
