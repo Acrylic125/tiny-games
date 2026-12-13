@@ -14,6 +14,21 @@ export type Cutscene = {
 
 export type LevelRuntime = {
   cutscene?: Cutscene;
+  /** Flight effects and objectives for levels with an active opponent. */
+  battle?: {
+    reset(): void;
+    step(flight: FlightState, dt: number): string | undefined;
+    fly(flight: FlightState, input: { x: number; y: number }, dt: number): void;
+    /** False when the ring starts an unpowered glide. */
+    launch(flight: FlightState, ring: number): boolean;
+    steer(flight: { readonly position: Readonly<THREE.Vector3>; readonly yaw: number }): { x: number; y: number };
+    /** Previously scored ring to revisit without awarding points again. */
+    detour: number | null;
+    warning: string | null;
+    shake: number;
+    shielded: boolean;
+    won: boolean;
+  };
   update?: (t: number, dt: number) => void;
   /** Initial upward velocity for a level starting on a stationary deck. */
   launchLift?: number;
@@ -29,6 +44,7 @@ export type LevelRuntime = {
   /** Cumulative lift at a horizontal position, shared by flight and the chase camera. */
   updraft?: (x: number, z: number) => number;
   finishView?: { duration: number; frame(camera: THREE.PerspectiveCamera, progress: number): void };
+  cameraYaw?: (flight: FlightState, aspect: number) => number;
   cameraLift?: (z: number) => number;
   hideFinishGate?: boolean;
   showcase?: () => void;

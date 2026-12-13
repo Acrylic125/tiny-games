@@ -105,4 +105,14 @@ export function buildCourse(def: CourseDef) {
   };
 }
 
+const crossingPoint = new Vector3();
+
+/** Distance from the centre when a flight segment crosses a gate forwards. */
+export function crossingDistance(prev: Vector3, cur: Vector3, center: Vector3, normal: Vector3) {
+  const before = crossingPoint.subVectors(prev, center).dot(normal);
+  const after = crossingPoint.subVectors(cur, center).dot(normal);
+  if (!(before < 0 && after >= 0)) return null;
+  return crossingPoint.lerpVectors(prev, cur, before / (before - after)).distanceTo(center);
+}
+
 export type Course = ReturnType<typeof buildCourse>;

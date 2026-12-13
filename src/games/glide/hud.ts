@@ -57,7 +57,7 @@ export function createHud(container: HTMLElement) {
         <div data-ref="markerIcon" class="-translate-x-1/2 -translate-y-1/2 text-2xl leading-none text-amber-300 drop-shadow-[0_0_6px_rgba(255,200,60,0.9)]">◆</div>
         <div data-ref="markerDist" class="mt-1 -translate-x-1/2 font-mono text-[11px] text-amber-100/90"></div>
       </div>
-      <div data-ref="warning" class="absolute left-1/2 top-[30%] hidden -translate-x-1/2 rounded-full bg-red-500/85 px-4 py-1.5 text-sm font-bold uppercase tracking-[0.25em] shadow-lg"></div>
+      <div data-ref="warning" class="absolute left-1/2 top-[30%] hidden w-max max-w-[94%] -translate-x-1/2 text-center rounded-full bg-red-500/85 px-4 py-1.5 text-sm font-bold uppercase tracking-[0.25em] shadow-lg"></div>
       <div data-ref="toasts" class="absolute left-1/2 top-[22%] flex -translate-x-1/2 flex-col items-center gap-1"></div>
       <div data-ref="countdown" class="absolute inset-0 grid place-items-center text-[9rem] font-black italic leading-none drop-shadow-[0_6px_30px_rgba(0,0,0,0.5)]"></div>
     </div>
@@ -182,7 +182,7 @@ export function createHud(container: HTMLElement) {
       const cards = levels
         .map((l, i) => {
           const best = bests[i];
-          let width = "w-[min(78vw,19rem)] [@media(max-height:500px)]:w-56";
+          let width = "w-[min(78vw,19rem)] lg:w-[min(25vw-2rem,19rem)] [@media(max-height:500px)]:w-56";
           if (single) width = "w-[min(88vw,26rem)] [@media(max-height:500px)]:w-64";
           return `
             <li class="shrink-0 snap-center ${width}">
@@ -301,7 +301,7 @@ export function createHud(container: HTMLElement) {
             <p class="mt-1 text-sm text-white/70">${r.reason}</p>
             <div class="mt-4 text-4xl tracking-widest text-amber-300">${stars(r.stars)}</div>
             <div class="mt-5 grid grid-cols-3 gap-2 text-left">
-              <div class="rounded-xl bg-white/5 p-3"><div class="text-[10px] uppercase tracking-widest text-white/50">Rings</div><div class="text-xl font-bold tabular-nums">${r.rings}/${r.total}</div><div class="text-[11px] text-white/50">need ${r.quota}</div></div>
+              <div class="rounded-xl bg-white/5 p-3"><div class="text-[10px] uppercase tracking-widest text-white/50">Rings</div><div class="text-xl font-bold tabular-nums">${r.rings}/${r.total}</div><div class="text-[11px] text-white/50">${r.quota ? `need ${r.quota}` : "bonus"}</div></div>
               <div class="rounded-xl bg-white/5 p-3"><div class="text-[10px] uppercase tracking-widest text-white/50">Time</div><div class="text-xl font-bold tabular-nums">${formatTime(r.time)}</div></div>
               <div class="rounded-xl bg-white/5 p-3"><div class="text-[10px] uppercase tracking-widest text-white/50">Score</div><div class="text-xl font-bold tabular-nums">${r.score}</div><div class="text-[11px] ${r.newBest ? "text-amber-300" : "text-white/50"}">${r.newBest ? "new best!" : `best ${r.best}`}</div></div>
             </div>
@@ -380,7 +380,7 @@ export function createHud(container: HTMLElement) {
     setLevel(level: LevelDef, total: number) {
       els.level.textContent = level.name;
       els.level.style.color = level.accent;
-      els.ringsOf.textContent = `/ ${total} · need ${level.quota}`;
+      els.ringsOf.textContent = `/ ${total} · ${level.quota ? `need ${level.quota}` : "bonus"}`;
       els.pips.innerHTML = Array.from({ length: total }, (_, i) => {
         const quotaEdge = i === level.quota - 1 ? " mr-2" : "";
         return `<span data-pip="${i}" class="h-2 w-2 rounded-full bg-white/20 transition-colors${quotaEdge}"></span>`;
@@ -406,6 +406,7 @@ export function createHud(container: HTMLElement) {
       stick: { x: number; y: number };
       marker: { x: number; y: number; offscreen: boolean; angle: number; distance: number } | null;
       warning: string | null;
+      shielded: boolean;
     }) {
       setText(els.rings, String(f.rings));
       setText(els.score, String(f.score));
@@ -423,6 +424,7 @@ export function createHud(container: HTMLElement) {
         els.marker.classList.add("hidden");
       }
       els.warning.classList.toggle("hidden", !f.warning);
+      els.warning.style.backgroundColor = f.shielded ? "#047857" : "";
       if (f.warning) setText(els.warning, f.warning);
     },
 

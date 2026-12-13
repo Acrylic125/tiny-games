@@ -9,7 +9,7 @@ import { bestKey, parseBest } from "../bests";
 import type { GameModule } from "../types";
 import { loadAssets } from "./assets";
 import { grabPreview, previewCaptureId } from "./capture";
-import { buildCourse } from "./course";
+import { buildCourse, crossingDistance } from "./course";
 import { FLIGHT, createFlightState, headingOf, stepFlight } from "./flight";
 import { WINGTIPS, createGliderModel, createTrail } from "./glider";
 import { createGuide } from "./guide";
@@ -116,6 +116,7 @@ async function loadLevel(index: number, signal: AbortSignal, report: Report) {
   buildProgress(0.7);
   await checkpoint();
   const visuals = await createCourseVisuals(course, terrain.ground, {
+    launchRings: !!runtime.battle,
     gate: !runtime.landing && !runtime.portalRadius && !runtime.hideFinishGate,
   });
   cleanup.push(() => visuals.dispose());
@@ -487,6 +488,7 @@ const glide: GameModule = {
       if (!level) return;
       inCutscene = false;
       level.runtime.cutscene?.reset();
+      level.runtime.battle?.reset();
       const c = level.course;
       const t = c.start.tangent;
       run.flight = createFlightState(c.start.position, Math.atan2(-t.x, -t.z));
@@ -568,6 +570,7 @@ const glide: GameModule = {
 
     function toggleAutopilot() {
       autopilot = !autopilot;
+      stick.x = stick.y = 0;
       if (autopilot && level) {
         run.cheated = true;
         run.autoDistance = level.course.distances[run.progress];
@@ -718,16 +721,6 @@ const glide: GameModule = {
 
     const prev = new THREE.Vector3();
     const tmp = new THREE.Vector3();
-    const hit = new THREE.Vector3();
-
-    /** Distance from the ring centre where the segment prev→cur crosses its plane forwards, or null. */
-    function crossing(center: THREE.Vector3, normal: THREE.Vector3, cur: THREE.Vector3) {
-      const d0 = tmp.copy(prev).sub(center).dot(normal);
-      const d1 = hit.copy(cur).sub(center).dot(normal);
-      if (!(d0 < 0 && d1 >= 0)) return null;
-      hit.copy(prev).lerp(cur, d0 / (d0 - d1));
-      return hit.distanceTo(center);
-    }
 
     function stepRun(dt: number) {
       if (!level) return;
@@ -765,38 +758,48 @@ const glide: GameModule = {
         }
       }
 
-      if (autopilot) {
+      const { battle, updraft } = level.runtime;
+      const previousDetour = battle?.detour ?? null;
+      const followSpline = autopilot && !battle;
+      if (followSpline) {
         flyAutopilot(dt);
       } else {
-        stepFlight(f, stick, dt, env, level.runtime.updraft);
+        if (autopilot && battle) Object.assign(stick, battle.steer(f));
+        if (battle) battle.fly(f, stick, dt);
+        else stepFlight(f, stick, dt, env, updraft);
       }
       run.time += dt;
 
       const near = course.nearest(f.position, run.progress);
       run.progress = near.index;
 
-      for (let i = run.nextRing; i < Math.min(run.nextRing + 3, course.rings.length); i++) {
+      // Keep forward scoring suspended while the pilot revisits earlier rings.
+      const limit = previousDetour === null ? Math.min(run.nextRing + 3, course.rings.length) : run.nextRing;
+      for (let i = run.nextRing; i < limit; i++) {
         const ring = course.rings[i];
-        const d = crossing(ring.position, ring.normal, f.position);
+        const d = crossingDistance(prev, f.position, ring.position, ring.normal);
         if (d === null || d > ring.radius) continue;
         while (run.nextRing < i) advanceRing(true);
         const perfect = d < ring.radius * 0.35;
         run.ringsPassed++;
+        const launched = battle?.launch(f, i);
+        if (launched) run.fovKick = 0.7;
         run.score += perfect ? 150 : 100;
-        hud.toast(perfect ? "PERFECT +150" : "+100", perfect ? "#ffe066" : "#ffffff");
+        const points = perfect ? "PERFECT +150" : "+100";
+        hud.toast(launched ? "LAUNCH · " + points : points, perfect ? "#ffe066" : "#ffffff");
         advanceRing(false);
         if (perfect) level.visuals.perfect(i);
         break;
       }
       const spr = course.samplesPerSegment;
-      while (run.nextRing < course.rings.length && run.progress > course.rings[run.nextRing].sample + spr * 0.45) {
+      while (previousDetour === null && run.nextRing < course.rings.length && run.progress > course.rings[run.nextRing].sample + spr * 0.45) {
         advanceRing(true);
         hud.toast("MISSED", "#ff7b7b");
       }
 
       course.specials.forEach((s, i) => {
         if (run.usedSpecials[i] || s.position.distanceToSquared(f.position) > 900) return;
-        const d = crossing(s.position, s.normal, f.position);
+        const d = crossingDistance(prev, f.position, s.position, s.normal);
         if (d === null || d > s.radius + 1) return;
         run.usedSpecials[i] = true;
         level?.visuals.useSpecial(i);
@@ -822,8 +825,23 @@ const glide: GameModule = {
       });
 
       const { landing, landingRadius, portalRadius, encounter } = level.runtime;
-      const impact = encounter?.(f.position, FLIGHT.radius, dt);
-      if (impact && !autopilot) {
+      const impact = battle?.step(f, dt) ?? encounter?.(f.position, FLIGHT.radius, dt);
+      if (battle) {
+        run.shake = Math.max(run.shake, battle.shake);
+        // Replay the ring visuals without changing the score, pips or next uncollected ring.
+        if (previousDetour !== battle.detour) {
+          if (previousDetour !== null) level.visuals.setRing(previousDetour, "passed");
+          if (battle.detour !== null) {
+            if (course.rings[run.nextRing]) level.visuals.setRing(run.nextRing, "pending");
+            level.visuals.setRing(battle.detour, "next");
+          } else {
+            if (course.rings[run.nextRing]) level.visuals.setRing(run.nextRing, "next");
+            run.fovKick = 0.7;
+            hud.toast("LAUNCH", "#ffe066");
+          }
+        }
+      }
+      if (impact && !followSpline) {
         crash(impact);
         return;
       }
@@ -833,23 +851,27 @@ const glide: GameModule = {
       }
 
       const ground = terrain.ground(f.position.x, f.position.z);
-      if (!autopilot && f.position.y - ground < FLIGHT.radius * 0.6) {
+      if (!followSpline && f.position.y - ground < FLIGHT.radius * 0.6) {
         crash(level.def.terrain.water && ground <= level.def.terrain.water.level + 0.01 ? "Splash! You glided into the water." : "You ran out of sky.");
         return;
       }
-      if (!autopilot && world.colliders.hits(f.position, FLIGHT.radius)) {
+      if (!followSpline && world.colliders.hits(f.position, FLIGHT.radius)) {
         crash("You clipped the scenery.");
         return;
       }
 
       run.offCourse = near.distance > OFF_COURSE_FAIL ? run.offCourse + dt : 0;
-      if (run.offCourse > 2 && !autopilot) {
+      if (run.offCourse > 2 && !followSpline) {
         crash("You strayed too far from the course.");
         return;
       }
 
+      if (battle) {
+        if (battle.won) completeRun();
+        return;
+      }
       const end = course.finish;
-      const finishD = crossing(end.position, end.tangent, f.position);
+      const finishD = crossingDistance(prev, f.position, end.position, end.tangent);
       if (portalRadius) {
         if (finishD !== null) {
           if (finishD < portalRadius) completeRun();
@@ -922,7 +944,7 @@ const glide: GameModule = {
 
     function climbAngle() {
       const lift = level?.runtime.updraft;
-      if (!lift || autopilot) return 0;
+      if (!lift || (autopilot && !level?.runtime.battle)) return 0;
       const { position: { x, z }, yaw } = run.flight;
       return Math.atan2(lift(x - 25 * Math.sin(yaw), z - 25 * Math.cos(yaw)) - lift(x, z), 25);
     }
@@ -930,7 +952,7 @@ const glide: GameModule = {
     function syncGlider() {
       const f = run.flight;
       glider.root.position.copy(f.position);
-      glider.root.rotation.set(f.pitch + climbAngle(), f.yaw, f.roll, level?.runtime.updraft ? "YXZ" : "XYZ");
+      glider.root.rotation.set(f.pitch + climbAngle(), f.yaw, f.roll, level?.runtime.updraft || level?.runtime.battle ? "YXZ" : "XYZ");
       glider.root.updateMatrixWorld(true);
     }
 
@@ -959,7 +981,8 @@ const glide: GameModule = {
     function chaseCamera(dt: number) {
       if (!level) return;
       const f = run.flight;
-      headingOf(f.yaw, f.pitch * 0.5 + climbAngle(), fwd);
+      const offset = level.runtime.cameraYaw?.(f, camera.aspect) ?? 0;
+      headingOf(f.yaw + offset, f.pitch * 0.5 + climbAngle(), fwd);
       desired.copy(f.position).addScaledVector(fwd, -13);
       desired.y += 5.5;
       camera.position.lerp(desired, 1 - Math.exp(-9 * dt));
@@ -998,7 +1021,7 @@ const glide: GameModule = {
       if (!level) return;
       const f = run.flight;
       const course = level.course;
-      const target = course.rings[run.nextRing]?.position ?? course.finish.position;
+      const target = course.rings[level.runtime.battle?.detour ?? run.nextRing]?.position ?? course.finish.position;
       projected.copy(target).applyMatrix4(camera.matrixWorldInverse);
       const behind = projected.z > 0;
       projected.copy(target).project(camera);
@@ -1024,7 +1047,8 @@ const glide: GameModule = {
       const offCourse = course.nearest(f.position, run.progress).distance > OFF_COURSE_WARN;
       let warning: string | null = null;
       if (mode === "flying") {
-        if (altitude < 14 && f.velocity.y < -5) warning = "Pull up";
+        if (level.runtime.battle?.warning) warning = level.runtime.battle.warning;
+        else if (altitude < 14 && f.velocity.y < -5) warning = "Pull up";
         else if (f.stalled) warning = "Stall — dive to recover";
         else if (offCourse) warning = "Off course";
         else if (env.wind.y < 0) warning = "Downdraft";
@@ -1040,6 +1064,7 @@ const glide: GameModule = {
         stick,
         marker: mode === "flying" || mode === "countdown" ? { x, y, offscreen, angle, distance: f.position.distanceTo(target) } : null,
         warning,
+        shielded: level.runtime.battle?.shielded ?? false,
       });
     }
 
@@ -1168,7 +1193,8 @@ const glide: GameModule = {
           Object.assign(sun.shadow.camera, { left: -extent, right: extent, top: extent, bottom: -extent, far: lightDistance * 2 });
           sun.shadow.camera.updateProjectionMatrix();
         }
-        level.guide.update(dt, run.flight.position, run.progress, run.nextRing, !inCutscene && (mode === "flying" || mode === "countdown"));
+        const showGuide = !inCutscene && level.runtime.battle?.detour == null && (mode === "flying" || mode === "countdown");
+        level.guide.update(dt, run.flight.position, run.progress, run.nextRing, showGuide);
         level.particles.center.value.copy(camera.position);
         sun.position.copy(sun.target.position).addScaledVector(sunDir, lightDistance);
       }

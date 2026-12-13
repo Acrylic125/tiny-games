@@ -28,4 +28,13 @@ export const underworldCourse = {
   preview: "/games/glide/previews/underworld.webp",
 };
 
-export const courses = [moonBaseCourse, mythrilMineCourse, underworldCourse];
+export const towerCourse = {
+  id: "tower",
+  name: "Tower",
+  tagline: "Dodge three waves of attacks, double back for cover, then launch over the crown",
+  accent: "#ffa3d6",
+  card: "linear-gradient(155deg, #160e1c, #46354e, #a66091)",
+  preview: "/games/glide/previews/tower.webp",
+};
+
+export const courses = [moonBaseCourse, mythrilMineCourse, underworldCourse, towerCourse];

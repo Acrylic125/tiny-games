@@ -95,12 +95,14 @@ function specialDisc(kind: SpecialKind) {
  * The "go here" membrane inside the next ring: a faint fill with ripples drawn inwards and a circle marking the
  * perfect zone. Alpha-blended with a dark halo on every line, so it reads on bright and black skies alike.
  */
-function focusMaterial() {
+function focusMaterial(launchRings: boolean) {
   const appear = uniform(0);
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
   material.fog = false;
   const ripple = smoothstep(0.82, 1, fract(radial.mul(2.5).add(time.mul(0.9)))).mul(smoothstep(0.2, 0.9, radial));
-  const fill = smoothstep(0.25, 1, radial).mul(0.08).add(ripple.mul(0.1));
+  const chevron = fract(centered.y.add(abs(centered.x).mul(0.8)).sub(time.mul(0.85)).mul(2));
+  const pattern = launchRings ? step(0.74, chevron).mul(0.32) : ripple.mul(0.1);
+  const fill = smoothstep(0.25, 1, radial).mul(0.08).add(pattern);
   const ringLine = abs(radial.sub(PERFECT));
   const core = smoothstep(0.016, 0.006, ringLine);
   const halo = smoothstep(0.045, 0.016, ringLine);
@@ -147,7 +149,7 @@ function basis(normal: THREE.Vector3) {
 }
 
 /** Score rings, special rings and the finish gate for one course. Loads its meshes from `rings.glb`. */
-export async function createCourseVisuals(course: Course, ground: (x: number, z: number) => number, { gate = true } = {}) {
+export async function createCourseVisuals(course: Course, ground: (x: number, z: number) => number, { gate = true, launchRings = false } = {}) {
   // Sliced like the level's own GLB so baking ring transforms never becomes one long task.
   const assets = await loadAssets(RINGS_URL, undefined, createSlicer());
   const group = new THREE.Group();
@@ -216,7 +218,7 @@ export async function createCourseVisuals(course: Course, ground: (x: number, z:
   // ---------- next-ring focus and pass bursts (built now so they compile with the level) ----------
 
   const focusGeo = new THREE.CircleGeometry(1, 64);
-  const { material: focusMat, appear } = focusMaterial();
+  const { material: focusMat, appear } = focusMaterial(launchRings);
   const focus = new THREE.Mesh(focusGeo, focusMat);
   focus.visible = false;
   focus.renderOrder = 1;
@@ -282,9 +284,8 @@ export async function createCourseVisuals(course: Course, ground: (x: number, z:
     return { holder, kind: sp.kind, base: holder.quaternion.clone(), used: false, anim: 0, tint: new THREE.Color(SPECIAL_COLORS[sp.kind]).multiplyScalar(5) };
   });
 
-  const finish = createFinishGate(course, ground, assets);
-  // Courses that end on the level's own scenery (a landing pad) skip the gate.
-  if (gate) group.add(finish.group);
+  const finish = gate ? createFinishGate(course, ground, assets) : null;
+  if (finish) group.add(finish.group);
 
   function setRing(i: number, state: RingState) {
     const r = rings[i];
@@ -371,13 +372,13 @@ export async function createCourseVisuals(course: Course, ground: (x: number, z:
         sp.holder.scale.setScalar(course.specials[i].radius * (1 + k * 0.5) * (1 - k * k));
         if (k >= 1) sp.holder.visible = false;
       }
-      finish.update(t);
+      finish?.update(t);
     },
     dispose() {
       for (const g of geometries) g.dispose();
       for (const mat of materials) mat.dispose();
       for (const mesh of ringMeshes) mesh.dispose();
-      finish.dispose();
+      finish?.dispose();
       assets.dispose();
     },
   };
