@@ -18,50 +18,61 @@ import {
 import { underworldCourse } from "../courses";
 import { model, models, rng, type LevelDef, type LevelRuntime } from "../level";
 import type { World } from "../world";
-import { strata, aura, city, riftEye } from "./chained-city";
+import { strata, aura, city } from "./chained-city";
 import { buildChase, lift } from "./lava-worm";
 
 const V = T.Vector3;
 const tau = Math.PI * 2;
 const { smoothstep: ease, lerp } = T.MathUtils;
-const offsets = [0, 0, 12, -12, 0, 0, 0, 0, -13, 13, -13, 13, -13, 13, 0, -9, 10, 0, 0, 0, 0];
+const offsets = [0, 0, 12, -12, 0, 0, 0, 0, -13, 13, -21, 24, -18, 23, -25, 19, -22, 13, 0];
 const startZ = 1000;
+const rim = 1760;
 const chamber = (d: number) => ease(d, 405, 530) * (1 - ease(d, 675, 780));
-const width = (d: number) => 40 + chamber(d) * 58 + ease(d, 1580, 1700) * 50;
-const height = (d: number) => 120 - d / 10 + lift * ease(d, 540, 675);
+const pipe = (d: number) => ease(d, 880, 1030);
+const width = (d: number) => 40 + chamber(d) * 58 - 19 * pipe(d) + ease(d, 1700, rim) * 24;
+const updraft = (d: number) => 480 * ease(d, 760, rim);
+const height = (d: number) => 120 - d / 10 + lift * ease(d, 540, 675) + updraft(d);
+function axisX(d: number) {
+  if (d <= 900) return 0;
+  const i = Math.min(Math.floor(d / 100), offsets.length - 2);
+  return lerp(offsets[i], offsets[i + 1], ease(d, i * 100, i * 100 + 100)) * ease(d, 900, 975);
+}
 
 export const underworld: LevelDef = {
   ...underworldCourse,
   models: "/games/glide/underworld.glb",
   quota: 11,
-  par: 82,
+  par: 76,
   course: {
     startY: 120,
     slope: 10,
     nodes: offsets.map((x, i) => ({
       x,
       z: startZ - 100 * i,
-      rise: i === 6 ? lift : 0,
-      ring: i > 0 && i < 20 && i !== 6 && i !== 7,
+      // The pipe climbs by depth. Cancel the extra glide drop from lateral bends.
+      rise: i < 8
+        ? (i === 6 ? lift : 0)
+        : updraft(i * 100) - updraft(i * 100 - 100) + (Math.hypot(x - offsets[i - 1], 100) - 100) / 10,
+      ring: i > 0 && i < offsets.length - 1 && i !== 6 && i !== 7,
     })),
   },
   sky: {
-    panorama: { url: "/games/glide/storm-eye.webp", elevation: 0.327, width: 1.98, pupilRadius: 0.086 },
-    top: "#080619",
-    horizon: "#825165",
-    fog: "#1c2439",
+    panorama: { url: "/games/glide/storm-eye.webp", elevation: 1.364, width: 1.66 },
+    top: "#160e1c",
+    horizon: "#614465",
+    fog: "#46354e",
     fogNear: 74,
-    fogFar: 864,
+    fogFar: 3540,
     sun: { direction: [-0.6, 0.7, 0.45], color: "#ffd4ae", intensity: 2.4, disc: 0 },
     hemi: { sky: "#c4bcff", ground: "#a66091", intensity: 1.72 },
     rim: { color: "#a697f6", strength: 0.081 },
 
-    stars: true,
+    stars: false,
     mist: { height: -142, falloff: 44, density: 0.007 },
   },
   particles: { count: 830, size: 0.15, color: "#ff9f4b", drift: [0.6, 2.3, 0.4], wobble: 1.5 },
   terrain: { size: 3584, cell: 8, clearance: 40, height: () => -260, paint: (_h, _s, _x, _z, c) => c.setHex(0x210f27) },
-  showcase: { center: [0, -44 + lift, -1230], radius: 287, height: -4, sweep: 0.17 },
+  showcase: { center: [0, height(1800) + 451, -1310], radius: 480, height: -446, sweep: 0.065, fov: 88 },
   build,
 };
 
@@ -71,7 +82,7 @@ function glow(hex: number, strength = 2) {
   return new T.MeshBasicNodeMaterial({ color: new T.Color(hex).multiplyScalar(strength) });
 }
 
-async function build(world: World, panorama?: T.Texture): Promise<LevelRuntime> {
+async function build(world: World): Promise<LevelRuntime> {
   const random = rng(745);
   const ribs: Batch = [],
     rocks: Batch = [],
@@ -81,8 +92,8 @@ async function build(world: World, panorama?: T.Texture): Promise<LevelRuntime> 
     indices: number[] = [];
   const sides = 72;
   const radial = (d: number, a: number, r: number) =>
-    new V(r * Math.cos(a), height(d) + r * 0.85 * Math.sin(a), startZ - d);
-  for (let d = -40; d <= 1700; d += 4) {
+    new V(axisX(d) + r * Math.cos(a), height(d) + r * 0.85 * Math.sin(a), startZ - d);
+  for (let d = -40; d <= rim; d += 4) {
     const mineral = ease(d, 380, 530),
       night = ease(d, 1150, 1430);
     const r = width(d);
@@ -91,10 +102,17 @@ async function build(world: World, panorama?: T.Texture): Promise<LevelRuntime> 
       const sinew = Math.sin(12 * a + 0.037 * d + Math.sin(0.083 * d + 3 * a) * 2);
       const muscle = Math.sin(5 * a - 0.061 * d + Math.cos(7 * a + 0.04 * d));
       const fold = 2 * sinew + 3 * muscle + 2.8 * Math.sin(0.21 * d + Math.sin(3 * a));
-      const radius = r + 4 + fold + mineral * random() * 6;
+      // Long fluted basalt faces, terraced by warped seams of cooled lava.
+      const flute = Math.cos(17 * a + 0.015 * d + 1.4 * muscle);
+      const shelf = Math.sin(d * 0.116 + 2.8 * Math.sin(3 * a + d * 0.021));
+      const relief = 2.4 * flute + 2 * muscle + 1.8 * shelf + random() * 1.5;
+      const radius = r + 4 + lerp(fold, Math.max(-4, relief), mineral);
       vertices.push(...radial(d, a, radius).toArray());
-      const tissue = new T.Color(0x351432).lerp(new T.Color(0xa83e50), 0.48 + 0.34 * muscle + 0.17 * sinew);
-      tissue.lerp(new T.Color(0x44314b), mineral).lerp(new T.Color(0x111934), night);
+      const tissue = new T.Color(0x28142a).lerp(new T.Color(0x77343d), 0.48 + 0.34 * muscle + 0.17 * sinew);
+      const basalt = new T.Color(0x25182e).lerp(new T.Color(0x665357), 0.45 + shelf * 0.32);
+      basalt.lerp(new T.Color(0x343452), night * 0.64);
+      basalt.lerp(new T.Color(0x967da2), ease(d, 1630, rim) * 0.52);
+      tissue.lerp(basalt.multiplyScalar(0.84 - flute * 0.28), mineral);
       colors.push(...tissue.multiplyScalar(0.65 + 0.32 * muscle + 0.24 * random()).toArray());
       const k = vertices.length / 3 - 1,
         next = k + 1 - (i === sides - 1 ? sides : 0);
@@ -103,10 +121,15 @@ async function build(world: World, panorama?: T.Texture): Promise<LevelRuntime> 
     if (d >= 456 && d % 8 === 0) {
       for (let j = 0; j < 3; j++) {
         const a = ((j + random()) * tau) / 3;
-        const scale = 4 + random() * 7;
+        const scale = 6 + random() * 6;
         const rotation = new T.Euler(0, 0, a + Math.PI / 2);
-        rocks.push({ position: radial(d, a, r + 6), rotation, scale: new V(scale, 9 + random() * 10, scale * 1.4) });
-        if (random() < 0.22 && d < 1370)
+        // Bury the root beyond the deepest fold. Only the split tips break through.
+        rocks.push({
+          position: radial(d, a, r + 12),
+          rotation,
+          scale: new V(scale, 10 + random() * (6 - 3 * pipe(d)), scale * (1.45 - 0.85 * pipe(d))),
+        });
+        if (random() < 0.22 && d < 960)
           fissures.push({ position: radial(d, a, r - 4), rotation, scale: new V(4, 3, 6) });
       }
     }
@@ -117,7 +140,7 @@ async function build(world: World, panorama?: T.Texture): Promise<LevelRuntime> 
   geo.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
-  const lining = new T.MeshStandardNodeMaterial({ roughness: 0.5, side: T.DoubleSide });
+  const lining = new T.MeshStandardNodeMaterial({ roughness: 0.86, flatShading: true, side: T.DoubleSide });
   const p = positionWorld;
   const grain = mx_noise_float(p.mul(vec3(0.46, 0.56, 0.22)));
   const veins = mx_noise_float(p.mul(vec3(0.17, 0.16, 0.06)).add(grain.mul(0.24))).abs();
@@ -126,11 +149,15 @@ async function build(world: World, panorama?: T.Texture): Promise<LevelRuntime> 
   const pulse = sin(p.z.mul(0.064).add(time.mul(2.2)))
     .mul(0.38)
     .add(0.57);
+  const faults = mx_noise_float(p.mul(vec3(0.057, 0.13, 0.046)).add(grain.mul(0.11))).abs();
+  const molten = smoothstep(0.078, 0.004, faults).pow(3).mul(organic.oneMinus())
+    .mul(smoothstep(-770, -490, p.z)).mul(smoothstep(0.01, 0.55, veins));
   lining.colorNode = vertexColor().rgb.mul(grain.mul(0.56).add(0.84));
   lining.emissiveNode = color("#ff2441")
     .mul(seam.mul(organic).mul(pulse).mul(0.36))
-    .add(vertexColor().rgb.mul(0.18))
-    .add(color("#60498d").mul(normalView.z.abs().oneMinus().pow(4)).mul(0.31));
+    .add(color("#ff5019").mul(molten).mul(0.64))
+    .add(vertexColor().rgb.mul(0.22))
+    .add(color("#514875").mul(normalView.z.abs().oneMinus().pow(4)).mul(0.31));
   world.add(new T.Mesh(geo, lining)).castShadow = false;
   // Uneven vertebrae and braided vessels enclose the first chamber.
   for (let i = 0; i < 15; i++) {
@@ -188,13 +215,16 @@ async function build(world: World, panorama?: T.Texture): Promise<LevelRuntime> 
   const flame = new T.MeshBasicNodeMaterial({
     transparent: true,
     side: T.DoubleSide,
-    blending: T.AdditiveBlending,
+    forceSinglePass: true,
     depthWrite: false,
   });
-  const flow = mx_noise_float(vec3(p.x.add(p.z).mul(0.7), uv().y.mul(4).sub(time.mul(5)), p.y.mul(0.6)));
+  const ripple = mx_noise_float(vec3(positionLocal.xz.mul(1.7), uv().y.mul(9).sub(time.mul(4))));
+  const taper = ripple.mul(0.36).add(0.87);
+  flame.positionNode = positionLocal.mul(vec3(taper, 1, taper));
+  const flow = mx_noise_float(vec3(p.x.add(p.z).mul(0.7), uv().y.mul(9).sub(time.mul(4)), p.y.mul(0.6)));
   const heat = flow.mul(0.46).add(uv().y.oneMinus().mul(0.56)).add(0.39);
-  flame.colorNode = mix(color("#ff2708"), color("#ffca4d"), smoothstep(0.24, 0.95, heat)).mul(2.1);
-  flame.opacityNode = smoothstep(0.08, 0.48, heat);
+  flame.colorNode = mix(color("#8f1720"), color("#ff8732"), smoothstep(0.32, 1.05, heat));
+  flame.opacityNode = smoothstep(0.18, 0.72, heat).mul(0.54);
   const vents = [0, 0, Math.PI / 2, Math.PI * 1.5, Math.PI, 0, Math.PI / 2].map((a, i) => {
     const d = [95, 200, 250, 300, 365, 420, 465][i];
     const dir = new V(Math.cos(a), Math.sin(a), 0);
@@ -212,7 +242,7 @@ async function build(world: World, panorama?: T.Texture): Promise<LevelRuntime> 
     nozzle.scale.set(9, 12, 9);
     nozzle.quaternion.setFromUnitVectors(new V(0, 1, 0), dir);
     const jets = [0, 1, 2].map((j) => {
-      const jet = world.add(new T.Mesh(new T.CylinderGeometry(0.52 + j * 0.09, 1, 1, 12, 1, true), flame));
+      const jet = world.add(new T.Mesh(new T.CylinderGeometry(0.34 + j * 0.09, 1, 1, 14, 32, true), flame));
       jet.quaternion.copy(nozzle.quaternion);
       jet.castShadow = false;
       return jet;
@@ -249,7 +279,7 @@ async function build(world: World, panorama?: T.Texture): Promise<LevelRuntime> 
   lake.position.copy(center);
   lake.position.y -= 17 + lift;
 
-  const watcher = riftEye(world, panorama);
+
   // Keep the full city out of the shadow and colour passes while inside the cave.
   const firstCityObject = world.group.children.length;
   const skyline = city(world);
@@ -261,23 +291,29 @@ async function build(world: World, panorama?: T.Texture): Promise<LevelRuntime> 
     jaw = new V(),
     aim = new V();
   const pilot = new V();
-  hunter.root.visible = watcher.visible = false;
+  hunter.root.visible = false;
   return {
     cutscene,
-    landing: skyline.landing,
-    landingYaw: 0,
-    landingRadius: 21,
-    requireLanding: true,
+    hideFinishGate: true,
+    // The player clears the lip before the camera sweeps up the full facade.
+    finishView: {
+      duration: 3.8,
+      frame(camera, progress) {
+        const t = ease(progress, 0, 0.87);
+        camera.getWorldDirection(aim);
+        bend.copy(skyline.foundation).sub(camera.position);
+        bend.y = Math.hypot(bend.x, bend.z) * 0.94;
+        camera.lookAt(aim.lerp(bend.normalize(), t).add(camera.position));
+        camera.fov = lerp(68, 89, t);
+        camera.updateProjectionMatrix();
+      },
+    },
+    cameraLift: (z) => 6 * ease(startZ - z, 1690, 1790),
     showcase() {
       district.visible = true;
     },
-    touchdownView(camera, progress) {
-      // Rise past the harness so the city opens out behind the pilot.
-      const t = ease(progress, 0, 1);
-      const { x, y, z } = skyline.landing;
-      camera.position.lerp(new V(x + 7, y + 17, z + 32), t);
-      const gaze = camera.getWorldDirection(new V()).multiplyScalar(100).add(camera.position);
-      camera.lookAt(gaze.lerp(new V(x, y + 17, z - 168), t));
+    updraft(z) {
+      return updraft(startZ - z);
     },
     update(t) {
       skyline.update(t + 0.8);
@@ -285,8 +321,8 @@ async function build(world: World, panorama?: T.Texture): Promise<LevelRuntime> 
       for (const v of vents) {
         const pulse = ease(Math.sin(t * 2.4 + v.d), -0.7, 0.4);
         v.reach = lerp(3, v.span, pulse);
-        v.impact.scale.setScalar(ease(pulse, 0.83, 1));
-        v.halo.scale.setScalar(0.65 + pulse);
+        v.impact.scale.setScalar(0.65 * ease(pulse, 0.83, 1));
+        v.halo.scale.setScalar(0.4 + pulse * 0.55);
         v.jets.forEach((jet, j) => {
           const length = j === 0 ? v.reach : v.reach * (1 - 0.045 * j + 0.06 * Math.sin(t * 17 + j));
           const radius = j === 0 ? 6.7 : 3.4;
@@ -302,7 +338,7 @@ async function build(world: World, panorama?: T.Texture): Promise<LevelRuntime> 
       const d = startZ - p.z;
       district.visible = d > 1080;
       const y = p.y - height(d);
-      if (d < 1700 && Math.hypot(p.x, y / 0.85) > width(d) - radius - 2) return "You grazed the cavern wall.";
+      if (d < rim && Math.hypot(p.x - axisX(d), y / 0.85) > width(d) - radius - 2) return "You grazed the cavern wall.";
       if (
         Math.abs(p.z - center.z) < 123 &&
         p.y < lake.position.y - 48 * ease(Math.abs(p.z - center.z), 88, 122) + radius
@@ -319,42 +355,23 @@ async function build(world: World, panorama?: T.Texture): Promise<LevelRuntime> 
           return "A magma vent engulfed you.";
       }
       if (d < 744) return pursue(p, dt);
-      // Each lunge sweeps across the previous lane, then burrows through the opposite wall.
-      hunter.root.visible = d < 1420;
-      if (hunter.root.visible) {
-        const index = Math.max(0, Math.min(5, Math.floor((d - 750) / 100)));
-        const side = index % 2 === 0 ? 1 : -1;
-        const station = 800 + index * 100;
-        const advance = d - station;
-        const u = 0.46 * ease(advance, -50, -17) + 0.54 * ease(advance, 3, 46);
-        const flee = ease(d, 1306, 1350);
-        base.set(side * 58, height(station) - 6, startZ - station - 15);
-        bend.set(side * 28, height(station) + 13, startZ - station - 8);
-        jaw.set(side * lerp(43, -39, u), height(station) + 3 * Math.sin(u * tau), startZ - station);
-        // Draw the tail through the stone before emerging from the new side.
-        const burrow = ease(advance, 14, 49);
-        base.x = side * lerp(58, -58, burrow);
-        bend.x = side * lerp(28, -56, burrow);
-        // The worm races ahead along the roof and disappears into the rock.
-        if (flee > 0) {
-          const retreat = ease(d, 1380, 1420);
-          const roof = height(d + 60) + 23 + retreat * 30;
-          jaw.lerp(aim.set(16 * Math.sin(d * 0.09), roof, p.z - 82), flee);
-          bend.lerp(aim.set(-16 * Math.sin(d * 0.09), roof + 4, p.z - 53), flee);
-          base.lerp(aim.set(12 * Math.cos(d * 0.09), roof, p.z - 27), flee);
-        }
-        aim.set(jaw.x - side * 16, jaw.y, jaw.z + 18 - 40 * flee);
-        hunter.pose(base, bend, jaw, aim, 6.4);
-        if (jaw.distanceTo(p) < 8 + radius || (Math.abs(advance) < 6 && p.x * side >= jaw.x * side && Math.abs(y) < 8))
-          return "The burrowing worm struck you.";
-      }
-      watcher.visible = d >= 1400 && d < 1660;
-      if (watcher.visible) {
-        const a = 0.24 + (Math.PI - 0.48) * (0.5 + 0.5 * Math.sin((d - 1320) * 0.036));
-        watcher.position.set(32 * Math.cos(a), height(d + 64) + 26 * Math.sin(a), p.z - 64);
-        watcher.lookAt(p);
-        watcher.scale.setScalar(11 * ease(d, 1400, 1425) * (1 - ease(d, 1610, 1660)));
-      }
+      // The jaw crosses the old lane at speed. The tail follows through the
+      // opposite wall before the next breach, clear of the climbing pipe.
+      hunter.root.visible = d < 950;
+      if (!hunter.root.visible) return;
+      const side = d < 850 ? 1 : -1;
+      const station = side === 1 ? 800 : 900;
+      const advance = d - station;
+      const u = ease(advance, -38, 50);
+      const burrow = ease(advance, -5, 48);
+      const level = height(station);
+      base.set(side * lerp(62, -62, burrow), level - 8, startZ - station - 15);
+      bend.set(side * lerp(34, -60, burrow), level + 12, startZ - station - 8);
+      jaw.set(side * lerp(57, -57, u), level + 4 * Math.sin(u * tau), startZ - station);
+      aim.set(jaw.x - side * 22, jaw.y, jaw.z + 7);
+      hunter.pose(base, bend, jaw, aim, 6.4);
+      if (jaw.distanceTo(p) < 8 + radius || (Math.abs(advance) < 6 && p.x * side >= jaw.x * side && Math.abs(y) < 8))
+        return "The burrowing worm struck you.";
     },
   };
 }

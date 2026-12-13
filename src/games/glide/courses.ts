@@ -22,7 +22,7 @@ export const mythrilMineCourse = {
 export const underworldCourse = {
   id: "underworld",
   name: "Underworld",
-  tagline: "Ride the updraft, outrun the lava worm and reach the summit beneath the watching eye",
+  tagline: "Dodge the lava worm and steer up the volcanic pipe to escape through the vent",
   accent: "#ff925c",
   card: "linear-gradient(155deg, #10091e, #731535, #ff692b)",
   preview: "/games/glide/previews/underworld.webp",

@@ -1,17 +1,18 @@
 """The city of the chained sun. Z up, mouths open toward -Y."""
+import bmesh
 import os
 import sys
 import random
 from math import cos, sin, tau, pi
 sys.path.append(os.path.dirname(__file__))
 from common import (reset, paint, hex_color, mix, smooth, cylinder, box, ico, tube, torus,
-                    lathe, prism, lancet, place, join, export, bake_ao)
+                    from_bmesh, prism, lancet, place, join, export, bake_ao)
 from rift import Assembly, polar, escarpment
 
 reset()
 rand = random.Random(146).uniform
-night, stone, trim, gold = "#18142e", "#44385c", "#796481", "#e59751"
-amber, glass, frost = "#ff8937", "#f93636", "#7ef6ff"
+night, stone = "#18142e", "#44385c"
+amber, glass = "#ff8937", "#f93636"
 
 def finish(m, name, occlude=False):
     obj = smooth(join(m.parts,name), 31)
@@ -19,79 +20,175 @@ def finish(m, name, occlude=False):
         bake_ao(obj, 8, strength=.76, samples=12)
     return obj
 
+def tracery(m, tier, index, angle, radius, z, h):
+    """A recessed lancet with splayed stone jambs and individually cut arch stones."""
+    width = min(radius * .46, 36)
+    wall = radius * cos(pi/8)
+    sill = z + 6
+    height = h - 13
+    depth = width * .34
+    rng = random.Random(100*tier + index)
+    # Each ring has an independent cross section. The inner edge catches firelight.
+    rings = [(.55, 0, "#562d38"), (.61, .58, "#8a514d"), (.65, .68, "#53303a"),
+             (.72, .72, "#372232"), (.76, .95, "#a27870"), (.83, 1, "#72555a"),
+             (.94, .83, "#463243"), (1, .93, "#85636b"), (1.08, .75, "#503745"),
+             (1.15, -.1, "#281f2f")]
+    bm = bmesh.new()
+    colors = []
+    def quad(points, color, value):
+        face = bm.faces.new([bm.verts.new(p) for p in points])
+        face.material_index = 0
+        colors.append(tuple(c * value for c in hex_color(color)))
+    # Keep the spring line common to all stones so the archivolts fan out.
+    profiles = [lancet(width*w, height-(1.15-w)*width*.866, 5) for w,_,_ in rings]
+    for j in range(1, len(profiles[0])):
+        k = (j+1) % len(profiles[0])
+        value = rng.uniform(.68,1.25)
+        setback = rng.uniform(-.06,.06)
+        def vertex(layer, end):
+            u,v = profiles[layer][end]
+            return ((rings[layer][1]+setback)*depth, u, v)
+        for layer,(_,_,col) in enumerate(rings[:-1]):
+            quad([vertex(layer,j), vertex(layer+1,j), vertex(layer+1,k), vertex(layer,k)],col,value)
+        for end in (j,k):
+            for layer in range(1,len(rings)-1):
+                a,b = vertex(layer,end), vertex(layer+1,end)
+                quad([a,b,(b[0]-1,*b[1:]),(a[0]-1,*a[1:])],"#291c29",.7)
+    obj = place(from_bmesh("arch",bm),angle,wall,sill)
+    m.parts.append(paint(obj,lambda p,n,s,i:colors[i]))
+    # Stone mullions divide the opening. The embers sit far behind the outer moulding.
+    w = width*.59
+    length = height-.56*width*.866
+    panel = place(prism(lancet(w,length,5),.9,"glow"),angle,wall-.5,sill)
+    hot = "#e94421" if (tier+index)%4 else "#742237"
+    m.parts.append(paint(panel,lambda p,*_:mix(hex_color(hot),hex_color("#1e0d1d"),
+                                              min(1,max(0,(p.z-sill)/length))**.4)))
+    for sign in [-1,1]:
+        def point(u,v,d):
+            return ((wall+d)*cos(angle)-u*sin(angle),(wall+d)*sin(angle)+u*cos(angle),sill+v)
+        m.beam([point(0,0,1.3),point(0,length*.53,1.3),point(sign*w*.15,length*.69,1.5),
+                point(sign*w*.42,length*.76,1.6)],w*.045,"#281625","matte")
+        m.beam([point(sign*width*.47,0,depth*.81),point(sign*width*.47,height-width,depth*.81)],
+               width*.052,"#967473","matte")
+    for dz,span,d,col in [(-5,1.08,.66,"#3e2934"),(-3,1.22,1.03,"#8a5e60"),(-1,1.15,1.12,"#593944")]:
+        m.add(place(prism([(-width*span/2,0),(width*span/2,0),(width*span/2,2),(-width*span/2,2)],
+                          depth*d),angle,wall,sill+dz),col)
+
+
 def sanctum():
     m=Assembly()
-    # Arched galleries narrow to a crown of eight open talons.
-    for z,r,h,n in [(0,44,75,24),(70,32,60,20),(129,21,49,16),(173,14,36,12)]:
-        m.shell([(r*1.2,z),(r,z+7),(r*.94,z+h-9),(r*1.16,z+h-3),
-                 (r*1.16,z+h),(r*.8,z+h+2)],stone,"matte",n)
-        for dz,w,col in [(4,1.07,gold),(h-7,1.05,night),(h-4,1.15,gold),(h-1,1.17,trim)]:
-            m.shell([(r*w,z+dz),(r*w,z+dz+1.2)],col,"gloss",n)
-        for i in range(n):
-            a=tau*(i+.5)/n
-            w=r*tau/n*.64
-            for width,offset,col,slot in [(w,0,night,"matte"),(w*.64,.5,amber if i%4 else frost,"glow")]:
-                m.add(place(prism(lancet(width,h-19-offset*3,3),r*.12,slot),a,r*.89+offset,z+8+offset*2),col)
-            m.add(box((2,1,h-19),"gloss",polar(a,r*1.02,z+h*.48),(0,0,a)),gold)
-            m.add(cylinder(1.6,h-7,6,"matte",polar(a+pi/n,r,z+h*.51),radius2=.82),trim)
+    # Eight stepped faces separated by tapering buttresses and broken pinnacles.
+    # Group the lancet galleries in three orders, with a setback above each.
+    tiers = [(0,103,92),(86,94,87),(167,88,81),(242,79,75),
+             (311,66,79),(384,62,72),(450,58,68),(512,52,64),
+             (570,41,57),(621,37,53),(668,33,50),(712,29,44)]
+    for tier,(z,r,h) in enumerate(tiers):
+        m.shell([(r+5,z),(r,z+8),(r,z+h-6),(r+2,z+h-4),(r+2,z+h),(r*.58,z+h)],
+                "#453545","matte",8)
+        for i in range(8):
+            a=tau*i/8
+            face=a+pi/8
+            if sin(face) < .4:
+                tracery(m,tier,i,face,r,z,h)
+            base=polar(a,r+3,z-3)
+            m.add(cylinder(6,h+4,5,"matte",base,radius2=3.8),"#382c3c")
+            m.add(cylinder(5.6,21+(i*7+tier*3)%26,5,"matte",polar(a,r+3,z+h),radius2=.35),"#302331")
+            m.beam([polar(a,r+18,z-10),polar(a,r+8,z+15),polar(a,r+4,z+h-4)],
+                   lambda t,_: 7-4*t,"#513a49","matte")
+        if tier in (3,7,11):
+            m.shell([(r+2,z+h-7),(r+7,z+h-2),(r+7,z+h),(r,z+h+1)],"#694052","matte",8)
     for i in range(8):
         a=i*tau/8
-        # An unbroken load-bearing rib climbs from the foundation to the crown.
-        spine=[polar(a+t*.036,r,z) for t,(r,z) in enumerate([(76,0),(59,36),(46,45),(39,91),
-              (37,105),(25,136),(23,171),(15,188),(14,211)])]
-        m.beam(spine,lambda t,_:8*(1-t)+1.1,night,"matte")
-        m.beam([(x*1.11,y*1.11,z) for x,y,z in spine],lambda t,_:2.1-t*1.7,gold)
-        for side in [-1,1]:
-            path=[polar(a+side*t*.085,r,z) for t,(r,z) in enumerate([(76,0),(65,38),(47,80),(38,95),(31,124)])]
-            m.beam(path,lambda t,_:5.8*(1-t)+.25,trim)
-        for t in range(12):
-            a1=a+tau*t/96
-            z=42+6*t/12+i*6
-            m.add(box((7,3.8,1.6),"matte",polar(a1,49-(z-42)*.17,z),(0,0,a1)),trim)
-            m.add(box((.6,3.8,.54),"glow",polar(a1,52.5-(z-42)*.17,z),(0,0,a1)),amber)
-        path=[polar(a+t*.23,r,z) for t,(r,z) in enumerate([(12,193),(15,209),(24,218),(26,233),(22,247),(16,256)])]
-        m.beam(path,lambda t,_:4.7*(1-t)+.08,stone)
-        m.beam([(x*1.14,y*1.14,z) for x,y,z in path],lambda t,_:1.15*(1-t)+.09,gold)
-    for r,z in [(17,208),(19,214),(21,218)]:
-        m.rim(r,z,.52,amber)
-    return finish(m,"sanctum",True)
+        m.add(cylinder(4,57,5,"matte",polar(a,29,746),radius2=.35),night)
+        m.beam([polar(a+pi*t/16,29,z) for t,z in enumerate([750,769,780,769,750])],2.8,stone,"matte")
+    # Twisted load-bearing roots tie the stepped galleries together.
+    for i in range(8):
+        a=tau*i/8
+        for sign in [-1,1]:
+            path=[polar(a+sign*.085*sin(j*1.7),r+10,z) for j,(z,r,h) in enumerate(tiers)]
+            m.beam([polar(a+sign*.12,158,-35),*path],
+                   lambda t,a:(14-11*t)*(1+.18*cos(3*a)),"#592f40","matte")
+        # Flying buttresses step out from the nave at the two major setbacks.
+        for z,r,height in [(0,124,332),(310,84,270)]:
+            m.add(cylinder(10,height,6,"matte",polar(a,r,z),radius2=5),night)
+            m.add(cylinder(7,64,6,"matte",polar(a,r,z+height),radius2=.25),stone)
+            for dz in [0,83,172]:
+                m.beam([polar(a,r-dr,z+dz+dh) for dr,dh in [(0,0),(4,45),(16,71),(44,96)]],
+                       lambda t,_:6-3*t,"#4c3447","matte")
+    # Clusters of unequal spires break the skyline at the foot of the keep.
+    for i in range(8):
+        a = i*tau/8
+        if sin(a) > .1 or sin(a)<-.94:
+            continue
+        for j in range(3):
+            r = 133+29*j
+            h = 247-54*j+53*sin(i*14+j)
+            p = a+.09*j
+            m.add(cylinder(13,h,8,"matte",polar(p,r,0),radius2=10),"#473448")
+            for dz,w in [(0,14),(-8,13),(-78,15),(-86,14)]:
+                m.add(cylinder(w,4,8,"matte",polar(p,r,h+dz)),"#765661")
+            m.add(cylinder(13,66,8,"matte",polar(p,r,h+4),radius2=.18),"#362137")
+            for k in range(6):
+                u=tau*k/6
+                x,y,_=polar(p,r,0)
+                m.add(cylinder(2.8,122,5,"matte",(x+12*cos(u),y+12*sin(u),h-94),radius2=.32),"#967073")
+    tower = finish(m,"sanctum")
+    bake_ao(tower, 28, strength=.91, samples=24, floor=.12)
+    return tower
 
-def terrace():
-    # A stepped block of inhabited cliff, built across the contour of the crater.
+
+def grasp():
+    # A bent forearm, broad palm, opposable thumb and four hooked fingers.
     m=Assembly()
-    for j in range(3):
-        y=10*j
-        z=7*j
-        m.add(box((54,12,72),"matte",(0,y,z-36)),night)
-        m.add(box((55,13,1.5),"gloss",(0,y,z)),trim)
-        for i in range(7):
-            x=i*7.5-22.5
-            h=rand(3,9)
-            m.add(box((7,8,h),"matte",(x,y,z+h/2)),stone if i%3 else trim)
-            m.add(box((7.5,8.5,.78),"gloss",(x,y,z+h)),night)
-            for k in [-2,0,2]:
-                m.add(box((.85,.3,1.7),"glow",(x+k,y-4,z+h-2.2)),amber if rand(0,1)>.24 else "#93354b")
-            if j==0:
-                m.add(place(prism(lancet(4,16),1,"glow"),-pi/2,5.4,-22),glass)
-                m.parts[-1].location.x=x
-                m.add(box((1,3,48),"matte",(x+3.5,-6,-24)),stone)
-    return finish(m,"terrace")
+    m.beam([(28,49,-48),(-8,20,-20),(-15,8,-10),(-16,0,0),(-13,1,9),(-10,1,18),(-6,0,35),(1,0,44)],
+           lambda t,a:(9-4.5*t)*(1+.08*cos(4*a)),"#593042","matte")
+    m.add(ico(1,2,"matte",(2,0,47),scale=(7.8,3.4,8)),"#854458")
+    for i,h in enumerate([12,16,17,14]):
+        x=-3.5+i*3.6
+        spread=(i-1.5)*1.8
+        points=[(x,0,50),(x+spread,0,52+h*.45),(x+spread+3,-1,51+h*.84),
+                (x+spread+6,-4,51+h),(x+spread+8,-7,49+h)]
+        m.beam(points,lambda t,_:2.1-1.42*t,"#a6636d","matte")
+        m.beam([(-10+i*1.6,-4.6,23),(-4+i*1.5,-4.1,38),(x,-3.2,47),(x,-2,51)],
+               lambda t,_: .48+.45*t,"#a05a62","matte")
+        for j in range(3):
+            m.add(ico(2.24-j*.45,1,"matte",points[j]),"#a56368")
+        tooth(m,[points[-2],points[-1],(x+spread+7,-8,45+h)],1.1,"#6c3345","#d49885","matte")
+    m.beam([(5,0,44),(12,-1,47),(15,-4,52),(16,-8,53),(15,-10,52)],
+           lambda t,_:3.2-2.5*t,"#965465","matte")
+    hand=finish(m,"grasp",True)
+    from mathutils import Matrix
+    mirror=hand.copy()
+    mirror.data=hand.data.copy()
+    mirror.data.transform(Matrix.Diagonal((-1,1,1,1)))
+    mirror.data.flip_normals()
+    mirror.name="grasp_right"
+    import bpy
+    bpy.context.collection.objects.link(mirror)
+    return hand,mirror
+
 
 def viaduct():
     m=Assembly()
-    for y in [-3,3]:
-        for side in [-1,1]:
-            m.beam([(side*x,y,z) for x,z in [(51,-72),(48,-39),(41,-26),(29,-16),(0,-6)]],
-                   lambda t,_:5.2-3.3*t,stone,"matte")
-            m.beam([(side*x,y,z) for x,z in [(50,-53),(45,-28),(29,-13),(0,-4)]],.65,gold)
-        m.add(box((101,1.4,2),"matte",(0,y,1)),trim)
-        for i in range(-6,7):
-            m.add(box((1.5,1.6,5),"matte",(i*8,y,1)),stone)
-            m.add(ico(.65,1,"glow",(i*8,y,4)),amber)
-    m.add(box((100,7,5),"matte",(0,0,-2.5)),night)
-    for i in range(-5,6):
-        m.add(box((1.9,6,abs(i)*3+4),"matte",(i*8,0,-5-abs(i)*1.5)),stone)
-    return finish(m,"viaduct")
+    for side in [-1,1]:
+        x=side*49
+        m.add(box((8,15,250),"matte",(x,0,-119)),night)
+        for y in [-8,8]:
+            m.add(cylinder(4,139,7,"matte",(x,y,-134),radius2=2.3),"#65505e")
+            for z in [-92,-44,-8,4]:
+                m.add(box((11,10,2),"matte",(x,y,z)),stone)
+            m.add(cylinder(3,17,6,"matte",(x,y,5),radius2=.18),stone)
+        m.add(cylinder(6,29,5,"matte",(x,0,4),radius2=.25),night)
+        for y,r,c in [(0,7,"#473347"),(-6,2.5,"#856474"),(6,2.5,"#795e72")]:
+            m.beam([(side*u,y,z) for u,z in [(49,-80),(45,-52),(39,-32),(24,-17),(0,-4)]],
+                   lambda t,_:r*(1-.46*t),c,"matte")
+        for j in range(1,6):
+            h=4+j*j*.95
+            m.add(box((2,9,h),"matte",(side*j*8,0,-h*.5)),stone)
+    m.add(box((100,12,5),"matte",(0,0,-2.5)),stone)
+    for j in range(-6,7):
+        m.add(box((4,11,3+(j*3)%5),"matte",(7*j,0,1)),stone)
+    return finish(m,"viaduct",True)
 
 def tooth(m, path, radius, root, tip, slot="gloss", sides=8):
     obj=tube(path,lambda t,a:radius*(1-t*.99)*(1+.12*cos(a*3)),sides,slot=slot)
@@ -161,15 +258,6 @@ def caldera():
         m.add(ico(.18,1,"glow",polar(a,.61,.04)),glass)
     return finish(m,"caldera")
 
-def chain():
-    m=Assembly()
-    for i in range(12):
-        obj=torus(1,.24,10,5,"gloss",(i*2.8,0,0),(pi/2*(i%2),0,0))
-        from mathutils import Matrix
-        obj.data.transform(Matrix.Diagonal((1.38,1,1,1)))
-        m.add(obj,"#916147")
-    return finish(m,"chain")
-
 basalt=paint(escarpment(),lambda p,n,s,i:mix(hex_color("#150f2d"),hex_color("#63557a"),min(1,max(0,p.z+.15*n.z))))
-export([basalt, sanctum(),terrace(),viaduct(),leviathan(),plate(),rib(),caldera(),chain()],
+export([basalt, sanctum(),*grasp(),viaduct(),leviathan(),plate(),rib(),caldera()],
        sys.argv[sys.argv.index("--")+1])

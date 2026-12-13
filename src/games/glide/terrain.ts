@@ -154,7 +154,7 @@ function microRelief({ craters, grain }: { craters: number; grain: number }) {
  * (Mikkelsen, "Bump Mapping Unparametrized Surfaces on the GPU"). Unlike three's `bumpMap`, it takes any scalar
  * node and keeps world units, so a 1 m bump looks 1 m deep at every distance.
  */
-function bump(height: THREE.Node<"float">) {
+export function bump(height: THREE.Node<"float">) {
   const n = normalViewGeometry;
   const dpx = positionView.dFdx();
   const dpy = positionView.dFdy();

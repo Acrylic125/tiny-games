@@ -58,7 +58,7 @@ export interface PlanetDef {
 
 export interface SkyDef {
   /** Distant panorama centred on the flight heading, projected in angular coordinates. */
-  panorama?: { url: string; elevation: number; width: number; pupilRadius?: number };
+  panorama?: { url: string; elevation: number; width: number };
   top: string;
   horizon: string;
   /** Below-horizon colour, so terrain seen from above fades into a matching haze. */
@@ -108,7 +108,7 @@ export function createAtmosphere(def: SkyDef, panorama?: THREE.Texture) {
     // A brighter, thinner band right at the horizon reads as atmospheric depth.
     if (!def.space) sky = sky.add(horizon.mul(smoothstep(0.12, 0.0, up.abs()).mul(0.12)));
     sky = mix(sky, color(def.fog), smoothstep(0.015, -0.15, up));
-    if (!def.space) {
+    if (!def.space && !def.panorama) {
       const sunDot = max(dot(dir, sunDir), 0);
       sky = sky.add(sunColor.mul(sunDot.pow(5).mul(0.28)));
       sky = sky.add(sunColor.mul(sunDot.pow(40).mul(0.35)));
@@ -195,21 +195,25 @@ export function createAtmosphere(def: SkyDef, panorama?: THREE.Texture) {
   for (const p of def.planets ?? []) background = planet(p, dir, background, sunVec);
 
   if (def.panorama && panorama) {
-    const { elevation, width, pupilRadius } = def.panorama;
+    const { elevation, width } = def.panorama;
     const image = panorama.image as HTMLImageElement;
     const aspect = image.width / image.height;
-    const q = vec2(atan(dir.x, dir.z.negate()).div(width), asin(up).sub(elevation).mul(aspect / width));
-    let storm = texture(panorama, q.add(0.5)).rgb;
-    if (pupilRadius) {
-      // Let the pupil dilate and glance aside independently of the storm.
-      const glance = sin(time.mul(0.49)).mul(0.021);
-      const r = length(vec2(q.x.mul(aspect).sub(glance), q.y));
-      const aperture = sin(time.mul(0.82)).mul(0.013).add(pupilRadius);
-      const pupil = smoothstep(aperture.sub(0.017), aperture.add(0.019), r);
-      storm = mix(color("#0a0610"), storm, pupil);
-    }
-    const edge = smoothstep(0.5, 0.408, max(q.x.abs(), q.y.abs()));
-    const flare = sin(time.mul(0.52)).mul(0.09).add(1.18);
+    // Stretch the lower storm clouds down to the horizon without distorting the iris.
+    // Rotate the sky into the eye's frame before projecting near the zenith.
+    const c = Math.cos(elevation), s = Math.sin(elevation);
+    const latitude = asin(up.mul(c).add(dir.z.mul(s)).clamp(-1, 1));
+    const forward = up.mul(s).sub(dir.z.mul(c));
+    // Compress the lower hemisphere into the cloud bank without folding it back on itself.
+    const below = max(latitude.negate().sub(0.1), 0);
+    const v = latitude.add(below).sub(below.div(below.mul(3.75).add(1))).mul(aspect / width);
+    const spread = smoothstep(-1.22, -0.09, latitude).mul(0.62).add(0.38);
+    const q = vec2(atan(dir.x, forward).mul(spread).div(width), v);
+    const storm = texture(panorama, q.add(0.5)).rgb;
+    // Dissolve the cloud banks into the sky along an irregular oval.
+    const billows = mx_fractal_noise_float(dir.mul(9), 3, 2, 0.5).mul(0.046);
+    const edge = smoothstep(0.56, 0.29, length(q).add(billows))
+      .mul(smoothstep(0.5, 0.43, max(q.x.abs(), q.y.abs())));
+    const flare = sin(time.mul(0.52)).mul(0.045).add(0.94);
     background = mix(background, storm.mul(flare), edge);
   }
 

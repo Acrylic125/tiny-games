@@ -26,9 +26,12 @@ export type LevelRuntime = {
   landingYaw?: number;
   /** Usable deck radius. Touching down from above also finishes, before scenery collision checks. */
   landingRadius?: number;
-  requireLanding?: boolean;
+  /** Cumulative lift at a given depth, shared by flight and the chase camera. */
+  updraft?: (z: number) => number;
+  finishView?: { duration: number; frame(camera: THREE.PerspectiveCamera, progress: number): void };
+  cameraLift?: (z: number) => number;
+  hideFinishGate?: boolean;
   showcase?: () => void;
-  touchdownView?: (camera: THREE.PerspectiveCamera, progress: number) => void;
 };
 
 export interface LevelDef {
@@ -55,12 +58,12 @@ export interface LevelDef {
   particles: ParticleDef;
   terrain: TerrainDef;
   /** Point the menu camera orbits. */
-  showcase: { center: [number, number, number]; radius: number; height: number; sweep?: number };
+  showcase: { center: [number, number, number]; radius: number; height: number; sweep?: number; fov?: number };
   /**
    * Places scenery. Runs on the main thread during loading: keep it cheap, or make it async and
    * `await world.slice()` inside long loops so the loading screen stays smooth.
    */
-  build: (world: World, panorama?: THREE.Texture) => LevelRuntime | Promise<LevelRuntime>;
+  build: (world: World) => LevelRuntime | Promise<LevelRuntime>;
 }
 
 /** Course nodes on a circle around (cx, cz). Angles in degrees; θ=90 sits at +x heading -z. */

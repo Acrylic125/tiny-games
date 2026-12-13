@@ -2,50 +2,24 @@ import * as T from "three/webgpu";
 import {
   positionWorld,
   vertexColor,
+  normalWorldGeometry,
+  normalViewGeometry,
+  mix,
+  time,
   sin,
   mx_noise_float,
   vec3,
   color,
   length,
   smoothstep,
-  texture,
   uv,
-  vec2,
 } from "three/tsl";
 import { instanced, model, models, rng } from "../level";
+import { bump } from "../terrain";
 import type { World } from "../world";
 
 const V = T.Vector3;
 type Batch = Parameters<typeof instanced>[3];
-
-// A convex lens under a hood of chitin. It shares the far sky’s iris.
-export function riftEye(world: World, sky?: T.Texture) {
-  const root = world.add(new T.Group());
-  const lens = new T.MeshBasicNodeMaterial();
-  if (sky) {
-    const gaze = uv().sub(0.5).mul(vec2(0.361, 0.496)).add(0.5);
-    lens.colorNode = texture(sky, gaze).rgb.mul(1.72);
-  }
-  const cornea = new T.CircleGeometry(1, 64, 0, Math.PI * 2);
-  const vertices = cornea.getAttribute("position");
-  vertices.setZ(0, 0.32);
-  const mesh = new T.Mesh(cornea, lens);
-  mesh.scale.y = 0.57;
-  root.add(mesh);
-  for (const sign of [-1, 1]) {
-    const points = Array.from({ length: 25 }, (_, j) => {
-      const a = (Math.PI * j) / 24;
-      return new V(1.12 * Math.cos(a), sign * 0.6 * Math.sin(a), 0.11 * Math.sin(a));
-    });
-    root.add(
-      new T.Mesh(
-        new T.TubeGeometry(new T.CatmullRomCurve3(points), 28, 0.105, 7),
-        world.mat(0x40152a, { roughness: 0.38 }),
-      ),
-    );
-  }
-  return root;
-}
 
 export function aura(world: World, tint: string, radius: number) {
   const m = new T.MeshBasicNodeMaterial({
@@ -72,167 +46,151 @@ export function strata() {
   return m;
 }
 
+// Preserve the baked occlusion in the stonework and light the broken edges
+// from the storm. Noise is in metres so it runs continuously across arch stones.
+function weatheredStone() {
+  const stone = new T.MeshStandardNodeMaterial({ roughness: 0.79 });
+  const p = positionWorld;
+  const grit = mx_noise_float(p.mul(0.43));
+  const cleft = mx_noise_float(p.mul(vec3(0.115, 0.057, 0.103)).add(grit.mul(0.14)));
+  const wear = smoothstep(-0.3, 0.43, cleft);
+  const patina = mix(color("#a292aa"), color("#fdded1"), wear);
+  const albedo = vertexColor().rgb.mul(patina).mul(grit.mul(0.41).add(1.19));
+  stone.colorNode = albedo;
+  stone.normalNode = bump(cleft.mul(0.79).add(grit.mul(0.27)));
+  const rim = normalViewGeometry.z.abs().oneMinus().pow(3);
+  const side = normalWorldGeometry.x.mul(0.5).add(0.5);
+  const backlight = mix(color("#ef8a85"), color("#988ce6"), side);
+  stone.emissiveNode = backlight.mul(rim).mul(wear.mul(0.074).add(0.045)).add(albedo.mul(0.19));
+  return stone;
+}
+
 export function city(world: World) {
   const random = rng(687);
-  const landing = world.course.finish.position.clone();
-  const { y, z } = landing;
-  const basalt: Batch = [],
-    wards: Batch = [],
-    bridges: Batch = [],
-    chains: Batch = [];
-  const temple = model(world, "sanctum");
-  temple.position.set(0, y - 190, z - 238);
-  temple.rotation.y = 0.18;
+  const { y, z } = world.course.finish.position;
+  const foundation = new V(0, y - 142, z - 510);
+  const masonry = weatheredStone();
+  const ember = new T.MeshBasicNodeMaterial();
+  const fire = mx_noise_float(positionWorld.mul(vec3(0.23, 0.08, 0.23)).sub(vec3(0, time.mul(0.6), 0)));
+  ember.colorNode = vertexColor().rgb.mul(fire.mul(2.3).add(3.8));
+  const temple = model(world, "sanctum", { matte: masonry, glow: ember });
+  temple.position.copy(foundation);
+  temple.name = "underworld-tower";
+  temple.scale.setScalar(1.65);
+  temple.rotation.y = -0.14;
   const orb = world.add(
     new T.Mesh(
-      new T.SphereGeometry(10, 36, 24),
-      new T.MeshBasicNodeMaterial({ color: new T.Color(0x76ffff).multiplyScalar(5) }),
+      new T.IcosahedronGeometry(47, 3),
+      new T.MeshBasicNodeMaterial({ color: new T.Color(0xff879e).multiplyScalar(5) }),
     ),
   );
-  orb.position.set(0, y + 43, z - 238);
-  const halo = aura(world, "#34eaff", 47);
+  orb.position.copy(foundation);
+  orb.position.y += 858 * temple.scale.y;
+  const halo = aura(world, "#ff429f", 180);
   halo.position.copy(orb.position);
-  halo.position.z += 11;
-  const orbits = [16, 20, 25].map((r, i) => {
-    const m = world.add(
-      new T.Mesh(
-        new T.TorusGeometry(r, 0.23, 5, 80),
-        new T.MeshBasicNodeMaterial({ color: i === 1 ? 0xffba75 : 0xb9ffff }),
-      ),
-    );
-    m.position.copy(orb.position);
-    return m;
+  halo.position.add(new V(0, -58, 24));
+  halo.rotation.x = 1.19;
+  const corona = world.add(
+    new T.Mesh(
+      new T.IcosahedronGeometry(84, 1),
+      new T.MeshBasicNodeMaterial({
+        color: 0xff7acf, transparent: true, opacity: 0.24, depthWrite: false, blending: T.AdditiveBlending,
+      }),
+    ),
+  );
+  corona.position.copy(orb.position);
+
+  // Forked discharges hang behind the spires, pulsing with the heart of the storm.
+  const lightning = new T.MeshBasicNodeMaterial({
+    color: 0xe58bff, transparent: true, blending: T.AdditiveBlending, depthWrite: false,
   });
-  // Rows of flat roof dwellings occupy concentric ledges on the inside of the caldera.
-  for (let j = 0; j < 6; j++) {
-    const radius = 133 + j * 61;
-    const n = Math.ceil((2 * Math.PI * radius) / 53);
-    for (let k = 0; k < n; k++) {
-      const a = ((k + j * 0.46) * 2 * Math.PI) / n;
-      const x = radius * Math.sin(a),
-        depth = 238 - radius * Math.cos(a);
-      if (depth < 222 && Math.abs(x) < 93) continue;
-      const top = -108 + 14 * j + 18 * Math.sin(a * 5 + j * 0.8) + random() * 13;
-      if (random() < 0.18) {
-        basalt.push({
-          position: new V(x, y - 198, z - depth),
-          scale: new V(46, 225 + top, 50),
-          rotation: new T.Euler(0, a, 0),
-        });
-        continue;
+  function arc(start: T.Vector3, end: T.Vector3, radius: number) {
+    const knots = [start, end];
+    for (let step = 0; step < 5; step++) {
+      const jitter = start.distanceTo(end) * 0.38 / 1.8 ** step;
+      for (let i = knots.length - 1; i > 0; i--) {
+        const point = knots[i].clone().lerp(knots[i - 1], 0.5);
+        point.x += jitter * (random() - 0.5);
+        point.y += jitter * (random() - 0.5);
+        knots.splice(i, 0, point);
       }
-      wards.push({
-        position: new V(x, y + top, z - depth),
-        rotation: new T.Euler(0, a + Math.PI, 0),
-        scale: new V(1.04, 1 + random() * 0.67, 1.98),
-      });
+    }
+    const bolt = new T.TubeGeometry(new T.CatmullRomCurve3(knots), 64, radius, 5);
+    world.add(new T.Mesh(bolt, lightning)).castShadow = false;
+    return knots;
+  }
+  for (const side of [-1, 1]) {
+    const fork = arc(orb.position, orb.position.clone().add(new V(side * (510 + random() * 183), -840 - random() * 146, -116)), 2.1);
+    for (const i of [6, 13, 22]) {
+      arc(fork[i], fork[i].clone().add(new V(side * (92 + random() * 105), -random() * 270, -35)), 1.05);
     }
   }
-  function cross(a: T.Vector3, b: T.Vector3) {
-    const delta = b.clone().sub(a);
-    const yaw = Math.atan2(-delta.z, delta.x);
-    bridges.push({
-      position: a.clone().lerp(b, 0.5),
-      rotation: new T.Euler(0, yaw, 0),
-      scale: new V(delta.length() / 100, 1, 1),
-    });
-    for (let k = 0; k < 6; k++) {
-      const sample = (u: number) =>
-        a
-          .clone()
-          .lerp(b, u)
-          .add(new V(0, 48 - 91 * u * (1 - u), 0));
-      const from = sample(k / 6),
-        to = sample((k + 1) / 6).sub(from);
-      chains.push({
-        position: from,
-        rotation: new T.Euler(0, yaw, Math.asin(to.y / to.length()), "YXZ"),
-        scale: new V(to.length() / 46, 0.67, 0.67),
+
+  // A low bank of windblown ash obscures the foot of the tower and the broken bridges.
+  const ash = new T.MeshBasicNodeMaterial({
+    transparent: true, depthWrite: false, color: 0x937597, fog: false,
+  });
+  const cloud = mx_noise_float(positionWorld.mul(vec3(0.015, 0.027, 0.012)).add(vec3(time.mul(0.045), 0, 0)));
+  const curl = mx_noise_float(positionWorld.mul(0.055));
+  const bank = uv().y.sub(0.46).add(cloud.mul(0.18)).add(curl.mul(0.04));
+  const fade = smoothstep(0.5, 0.32, uv().x.sub(0.5).abs()).mul(smoothstep(0.5, 0.34, uv().y.sub(0.5).abs()));
+  ash.opacityNode = smoothstep(0.36, 0.02, bank.abs()).mul(0.32).mul(fade);
+  for (const [depth, altitude] of [[-490, 945], [-310, 474], [-120, 234], [122, 103], [269, 75]]) {
+    const veil = world.add(new T.Mesh(new T.PlaneGeometry(3300, depth < 0 ? 990 : 360), ash));
+    veil.position.copy(foundation).add(new V(0, altitude, depth));
+    veil.castShadow = false;
+  }
+  // Warm light leaking from the two closest galleries, attenuated by the ash.
+  for (const side of [-1, 1]) {
+    const fill = world.add(new T.PointLight(0xff603e, 6200, 155, 2));
+    fill.position.copy(foundation).add(new V(side * 83, side < 0 ? 313 : 187, 171));
+  }
+  const bridges: Batch = [], basalt: Batch = [];
+  for (const side of [-1, 1]) {
+    const hands: Batch = [];
+    // Smaller arms grip the upper tiers, larger ones rise from the ravine.
+    for (const [x, h, depth, size, tilt] of [
+      [125, 4, 172, 2.54, 0.46], [97, 151, 153, 2.15, 0.61],
+      [172, 329, 63, 1.99, -0.64], [85, 416, 137, 2.12, 0.57],
+      [74, 643, 113, 1.77, 0.49], [78, 741, 13, 1.78, -0.88],
+      [51, 913, 81, 1.23, 0.39], [39, 1086, 67, 1.08, 0.58],
+      [202, -28, 142, 2.3, -0.38], [248, 57, 15, 1.79, -0.32],
+    ]) {
+      hands.push({
+        position: foundation.clone().add(new V(side * x, h + random() * 42, depth)),
+        rotation: new T.Euler(-0.1, side * 0.14, (tilt + random() * 0.16) * side, "ZXY"),
+        scale: new V().setScalar(size),
       });
     }
-  }
-  for (const s of [-1, 1]) {
-    for (const a of [0.46, 1.24, 2.45]) {
-      const at = (r: number) => new V(s * r * Math.sin(a), y - 71, z - 238 + r * Math.cos(a));
-      cross(at(26), at(284));
+    models(world, side < 0 ? "grasp" : "grasp_right", hands, { matte: masonry });
+    for (const [elevation, depth, count] of [[365, -195, 6], [218, -14, 5], [107, 162, 4]]) {
+      for (let i = 0; i < count; i++) {
+        if (i === count - 1 && random() < 0.5) break;
+        bridges.push({
+          position: foundation.clone().add(new V(side * (168 + i * 89), elevation + 29 * side, depth + i * 26)),
+          rotation: new T.Euler(0, -side * 0.284, 0),
+          scale: new V(0.94, 1.82, 1),
+        });
+      }
     }
-    // Walls of the valley frame a narrow view of the citadel from the exit.
-    for (let i = 0; i < 60; i++) {
-      const d = random() * 910 - 267;
+    for (let i = 0; i < 66; i++) {
+      const depth = random() * 460 - 161;
+      const x = 176 + random() * 384;
       basalt.push({
-        position: new V(s * (160 + random() * 241 + Math.max(0, d) * 0.42), y - 256, z - d),
-        scale: new V(71 + random() * 88, 167 + random() * 177, 96),
+        position: foundation.clone().add(new V(side * x, -174, depth)),
+        scale: new V(36 + random() * 62, 188 + random() * 104 + x * 0.15, 74),
         rotation: new T.Euler(0, random() * 6, 0),
       });
     }
   }
-  for (let i = 0; i < 28; i++) {
-    const a = i * 2.4;
-    const r = 32 + random() * 65;
-    basalt.push({
-      position: new V(Math.cos(a) * r, y - 196, z + Math.sin(a) * r),
-      scale: new V(18 + random() * 28, 198 - r * 0.63 - random() * 29, 34),
-      rotation: new T.Euler(0, a, 0),
-    });
-  }
-  // Fragments suspended between the crater and the storm turn slowly in the updraft.
-  const shards: Batch = [];
-  for (let i = 0; i < 210; i++) {
-    const sign = i % 2 === 0 ? 1 : -1;
-    const r = 1 + random() ** 5 * 8;
-    shards.push({
-      position: new V(sign * (72 + random() * 358), y + random() * 163 - 37, z - random() * 421 - 96),
-      scale: new V(r, r * (1 + random()), r),
-      rotation: new T.Euler(random() * 3, random() * 3, random() * 3),
-    });
-  }
-  const debris = instanced(world, new T.DodecahedronGeometry(1), world.mat(0x18162a, { flat: true }), shards);
-  const summit = new T.CylinderGeometry(23, 110, 189, 48, 16);
-  const ridge = summit.getAttribute("position");
-  const shades = [];
-  for (let i = 0; i < ridge.count; i++) {
-    const depth = (94.5 - ridge.getY(i)) / 189;
-    const angle = Math.atan2(ridge.getZ(i), ridge.getX(i));
-    const relief =
-      1 + Math.min(1, depth * 13) * (0.14 * Math.sin(14 * angle + depth) + 0.1 * Math.cos(9 * angle) + 0.1 * random());
-    ridge.setX(i, ridge.getX(i) * relief);
-    ridge.setZ(i, ridge.getZ(i) * relief);
-    shades.push(
-      ...new T.Color(0x52405b).multiplyScalar(0.36 + 0.43 * random() + 0.19 * Math.cos(angle * 14)).toArray(),
-    );
-  }
-  summit.setAttribute("color", new T.Float32BufferAttribute(shades, 3));
-  summit.computeVertexNormals();
-  const peak = world.add(new T.Mesh(summit, strata()));
-  peak.position.set(0, y - 95.5, z);
-  world.solid({ kind: "cylinder", x: 0, z, radius: 110, topRadius: 23, bottom: y - 190, top: y - 1 });
-  const dial: Batch = [];
-  for (let i = 0; i < 64; i++) {
-    const a = (i * Math.PI) / 32;
-    dial.push({
-      position: new V(18 * Math.sin(a), y - 0.78, z + 18 * Math.cos(a)),
-      rotation: new T.Euler(0, a, 0),
-      scale: new V(0.47, 0.3, i % 4 === 0 ? 5 : 1.35),
-    });
-  }
-  const light = new T.MeshBasicNodeMaterial({ color: new T.Color(0x64eaff).multiplyScalar(1.65) });
-  instanced(world, new T.BoxGeometry(), light, dial);
-  for (const radius of [14, 20]) {
-    const lip = world.add(new T.Mesh(new T.TorusGeometry(radius, 0.16, 6, 80), light));
-    lip.rotation.x = Math.PI / 2;
-    lip.position.set(0, y - 0.74, z);
-  }
   models(world, "escarpment", basalt, { basalt: strata() });
-  models(world, "terrace", wards);
-  models(world, "viaduct", bridges);
-  models(world, "chain", chains);
+  models(world, "viaduct", bridges, { matte: masonry });
   return {
-    landing,
+    foundation,
     update(t: number) {
-      debris.position.y = 3 * Math.sin(t * 0.34);
-      halo.scale.setScalar(1 + 0.09 * Math.sin(t * 2));
-
-      orbits.forEach((ring, i) => ring.rotation.set(0.5 + i * 0.54, t * 0.45 + i, i * 0.82));
+      lightning.opacity = 0.45 + 0.27 * Math.sin(t * 2) + 0.07 * Math.sin(t * 12);
+      corona.rotation.set(0.23 * t, 0.37 * t, 0);
+      halo.scale.setScalar(1 + 0.12 * Math.sin(t * 2));
     },
   };
 }

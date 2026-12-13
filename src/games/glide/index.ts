@@ -112,10 +112,12 @@ async function loadLevel(index: number, signal: AbortSignal, report: Report) {
   const buildProgress = stage(report, "world");
   const world = createWorld(course, terrain.ground, assets, def.sky.rim);
   cleanup.push(() => disposeTree(world.group));
-  const runtime = await def.build(world, panorama);
+  const runtime = await def.build(world);
   buildProgress(0.7);
   await checkpoint();
-  const visuals = await createCourseVisuals(course, terrain.ground, { gate: !runtime.landing && !runtime.portalRadius });
+  const visuals = await createCourseVisuals(course, terrain.ground, {
+    gate: !runtime.landing && !runtime.portalRadius && !runtime.hideFinishGate,
+  });
   cleanup.push(() => visuals.dispose());
   const guide = createGuide(course);
   cleanup.push(() => guide.dispose());
@@ -766,7 +768,7 @@ const glide: GameModule = {
       if (autopilot) {
         flyAutopilot(dt);
       } else {
-        stepFlight(f, stick, dt, env);
+        stepFlight(f, stick, dt, env, level.runtime.updraft);
       }
       run.time += dt;
 
@@ -855,15 +857,6 @@ const glide: GameModule = {
         }
         return;
       }
-      if (landing && level.runtime.requireLanding) {
-        // Allow a low approach to flare onto the summit, but flying high over it misses.
-        if (finishD !== null && finishD < (landingRadius ?? 0) && Math.abs(f.position.y - landing.y) < 6) {
-          completeRun();
-        } else if (tmp.copy(f.position).sub(landing).dot(end.tangent) > (landingRadius ?? 0)) {
-          crash("You missed the summit.");
-        }
-        return;
-      }
       if ((finishD !== null && finishD < 40) || run.progress >= course.samples.length - 2) {
         completeRun();
       }
@@ -908,7 +901,7 @@ const glide: GameModule = {
       if (!level) return;
       while (run.nextRing < level.course.rings.length) advanceRing(true);
       mode = "done";
-      run.doneTimer = 0.9;
+      run.doneTimer = level.runtime.finishView?.duration ?? 0.9;
       if (level.runtime.landing) run.doneTimer = 1.6;
       else if (level.runtime.portalRadius) {
         run.doneTimer = PORTAL_SWALLOW;
@@ -927,10 +920,15 @@ const glide: GameModule = {
     const upWorld = new THREE.Vector3();
     const projected = new THREE.Vector3();
 
+    function climbAngle(z: number) {
+      const lift = level?.runtime.updraft;
+      return lift && !autopilot ? Math.atan2(lift(z - 25) - lift(z), 25) : 0;
+    }
+
     function syncGlider() {
       const f = run.flight;
       glider.root.position.copy(f.position);
-      glider.root.rotation.set(f.pitch, f.yaw, f.roll);
+      glider.root.rotation.set(f.pitch + climbAngle(f.position.z), f.yaw, f.roll);
       glider.root.updateMatrixWorld(true);
     }
 
@@ -941,8 +939,9 @@ const glide: GameModule = {
       const a = s.sweep ? Math.sin(t * 0.18) * s.sweep : t * 0.05;
       camera.position.set(s.center[0] + Math.sin(a) * s.radius, s.center[1] + s.height, s.center[2] + Math.cos(a) * s.radius);
       camera.lookAt(s.center[0], s.center[1], s.center[2]);
-      if (camera.fov !== 60) {
-        camera.fov = 60;
+      const fov = s.fov ?? 60;
+      if (camera.fov !== fov) {
+        camera.fov = fov;
         camera.updateProjectionMatrix();
       }
       sun.target.position.set(...s.center);
@@ -951,7 +950,7 @@ const glide: GameModule = {
     function chaseCamera(dt: number) {
       if (!level) return;
       const f = run.flight;
-      headingOf(f.yaw, f.pitch * 0.5, fwd);
+      headingOf(f.yaw, f.pitch * 0.5 + climbAngle(f.position.z), fwd);
       desired.copy(f.position).addScaledVector(fwd, -13);
       desired.y += 5.5;
       camera.position.lerp(desired, 1 - Math.exp(-9 * dt));
@@ -963,7 +962,7 @@ const glide: GameModule = {
         run.shake = Math.max(0, run.shake - dt * 2);
       }
       look.copy(f.position).addScaledVector(fwd, 22);
-      look.y += 2.5;
+      look.y += 2.5 + (level.runtime.cameraLift?.(f.position.z) ?? 0);
       camera.lookAt(look);
       camera.rotateZ(f.roll * 0.3);
 
@@ -1136,7 +1135,8 @@ const glide: GameModule = {
           }
           syncGlider();
           chaseCamera(dt);
-          level?.runtime.touchdownView?.(camera, 1 - run.doneTimer / 1.6);
+          const reveal = level?.runtime.finishView;
+          if (reveal) reveal.frame(camera, 1 - run.doneTimer / reveal.duration);
           run.doneTimer -= dt;
           if (run.doneTimer <= 0) finish(false);
         }
@@ -1150,15 +1150,18 @@ const glide: GameModule = {
       if (level) {
         const showcasing = mode === "menu" || mode === "loading";
         level.visuals.group.visible = !showcasing && !inCutscene;
-        // Cover the entire colony in the orbit view, then recover fine shadows in flight.
-        const extent = showcasing ? level.def.showcase.radius * 0.8 : 90;
+        // Keep the shadow frustum on the architecture during the exit sweep.
+        const framing = level.runtime.finishView && (showcasing || mode === "done");
+        if (framing) sun.target.position.set(...level.def.showcase.center);
+        const extent = framing ? 810 : showcasing ? level.def.showcase.radius * 0.8 : 90;
+        const lightDistance = framing ? 1050 : 400;
         if (sun.shadow.camera.right !== extent) {
-          Object.assign(sun.shadow.camera, { left: -extent, right: extent, top: extent, bottom: -extent });
+          Object.assign(sun.shadow.camera, { left: -extent, right: extent, top: extent, bottom: -extent, far: lightDistance * 2 });
           sun.shadow.camera.updateProjectionMatrix();
         }
         level.guide.update(dt, run.flight.position, run.progress, run.nextRing, !inCutscene && (mode === "flying" || mode === "countdown"));
         level.particles.center.value.copy(camera.position);
-        sun.position.copy(sun.target.position).addScaledVector(sunDir, 400);
+        sun.position.copy(sun.target.position).addScaledVector(sunDir, lightDistance);
       }
       if (busy) return;
       pipeline.render();
