@@ -9,7 +9,7 @@ mobile GPUs. Phones now get a lighter pipeline and stay portrait during play. De
 - `src/games/glide/index.ts`: `lowPower` profile, adaptive render scale, portrait hold in `enterPlay` / `openMenu`.
 - `src/lib/orientation.ts` + the `[data-portrait-lock]` rule in `src/app/globals.css`: the iPhone portrait hold.
 - `src/games/glide/hud.ts`, `mobile-steering.ts`: no backdrop blur in flight, unchanged-text writes skipped,
-  portrait HUD spacing, tilt in the portrait frame only.
+  portrait HUD spacing.
 
 ## Impact
 - **Who is "low power":** `(pointer: coarse)` at mount, which covers phones and tablets.

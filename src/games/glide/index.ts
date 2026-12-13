@@ -534,9 +534,7 @@ const glide: GameModule = {
 
     // ---------- input ----------
 
-    // Every user-gesture handler funnels through here, which is what iOS needs to prompt for tilt.
     function capturePointer() {
-      mobile.requestTilt();
       if (mobile.active || document.pointerLockElement === canvas) return;
       try {
         Promise.resolve(canvas.requestPointerLock()).catch(() => {});
@@ -1078,7 +1076,7 @@ const glide: GameModule = {
       const elapsed = (now - last) / 1000;
       const dt = Math.min(elapsed, 1 / 20);
       last = now;
-      mobile.update(dt);
+      mobile.update();
 
       if (lowPower && mode === "flying" && pixelRatio > LOW_POWER_MIN_PIXEL_RATIO) {
         frameWindow.elapsed += elapsed;

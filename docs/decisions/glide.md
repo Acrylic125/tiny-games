@@ -25,7 +25,7 @@ scripts, GLBs). Real maps replace them, starting with Moon Base (`glide-moon-bas
 
 ## Impact
 - **Controls:** pointer lock + virtual stick (mouse offsets a reticle; offset = turn rate / target pitch).
-  Falls back to absolute cursor steering when pointer lock is unavailable. Losing pointer lock pauses. Phones steer by tilt or a drag stick (`glide-mobile-steering.md`).
+  Falls back to absolute cursor steering when pointer lock is unavailable. Losing pointer lock pauses. Phones steer with an on-screen thumb circle (`glide-mobile-steering.md`).
 - **Flight:** diving trades height for speed, climbing bleeds speed, low speed stalls. Height is only
   regained from lift rings, updrafts and launch rings (decaying impulse vector).
 - **Course heights are derived, not hand-placed:** nodes give x/z; y follows the authored glide slope

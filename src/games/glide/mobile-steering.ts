@@ -1,56 +1,22 @@
-const DEG = Math.PI / 180;
-/** Screen roll (right edge down) that gives full stick deflection. */
-const ROLL_RANGE = 28 * DEG;
-/** Screen pitch away from the neutral pose that gives full stick deflection. */
-const PITCH_RANGE = 22 * DEG;
-const DEADZONE = 2.5 * DEG;
-const SMOOTHING = 14;
-/** Drag distance in CSS pixels that gives full deflection on the touch stick. */
-const TOUCH_REACH = 60;
-const SENSOR_TIMEOUT_MS = 1500;
+/** Radius of the thumb circle in CSS pixels; the rim is full deflection. */
+const RADIUS = 72;
+/** Fraction of the radius around the centre that reads as level flight, so a resting thumb doesn't wobble. */
+const DEADZONE = 0.08;
 
 /**
- * Gravity as a unit vector in the portrait screen's space (+x right, +y up, +z out of the screen), from
- * the W3C `deviceorientation` beta/gamma (degrees). Flight is held in portrait (see `holdPortrait`), so
- * the screen frame is the device frame. Working from the gravity vector rather than raw beta/gamma
- * avoids the jump where gamma wraps at ±90° and beta flips by 180°.
+ * Thumb position relative to the circle's centre (CSS pixels, +y down) to the shared stick: +x steers
+ * right, +y pulls the nose up. Outside the rim the direction still counts at full deflection.
  */
-export function screenGravity(beta: number, gamma: number) {
-  const b = beta * DEG;
-  const g = gamma * DEG;
-  return {
-    x: Math.sin(g) * Math.cos(b),
-    y: -Math.sin(b),
-    z: -Math.cos(g) * Math.cos(b),
-  };
-}
-
-/** Roll: right edge down is positive. Pitch: 0 with the screen flat facing up, π/2 upright facing the player. */
-export function screenTilt(down: { x: number; y: number; z: number }) {
-  return { roll: Math.asin(Math.max(-1, Math.min(1, down.x))), pitch: Math.atan2(-down.y, -down.z) };
-}
-
-function axis(delta: number, range: number) {
-  const wrapped = Math.atan2(Math.sin(delta), Math.cos(delta));
-  const magnitude = Math.max(0, Math.abs(wrapped) - DEADZONE) / (range - DEADZONE);
-  return Math.sign(wrapped) * Math.min(1, magnitude);
+export function thumbToStick(dx: number, dy: number) {
+  const len = Math.hypot(dx, dy) / RADIUS;
+  if (len <= DEADZONE) return { x: 0, y: 0 };
+  const magnitude = Math.min(1, (len - DEADZONE) / (1 - DEADZONE));
+  return { x: (dx / RADIUS / len) * magnitude, y: (-dy / RADIUS / len) * magnitude };
 }
 
 /**
- * Same semantics as the mouse stick: +x steers right, +y pulls the nose up. Tilting the top edge
- * toward the player (pulling back, like a yoke) climbs; tilting it away dives.
- */
-export function tiltToStick(tilt: { roll: number; pitch: number }, neutral: { roll: number; pitch: number }) {
-  const x = axis(tilt.roll - neutral.roll, ROLL_RANGE);
-  const y = axis(tilt.pitch - neutral.pitch, PITCH_RANGE);
-  const len = Math.hypot(x, y);
-  if (len > 1) return { x: x / len, y: y / len };
-  return { x, y };
-}
-
-/**
- * Phone steering: tilt drives the shared `stick`, with a drag stick when tilt is denied or absent,
- * plus on-screen pause / recenter controls. Inert on mouse-driven devices.
+ * Phone steering: a fixed thumb circle drives the shared `stick` from where the thumb sits inside it,
+ * plus an on-screen pause. Inert on mouse-driven devices.
  */
 export function createMobileSteering(opts: {
   container: HTMLElement;
@@ -61,19 +27,17 @@ export function createMobileSteering(opts: {
 }) {
   const { stick } = opts;
 
+  // The hit area is larger than the drawn circle so a thumb that lands just off the rim still grabs it.
+  const hit = RADIUS + 40;
   const root = document.createElement("div");
   root.className = "pointer-events-none absolute inset-0 hidden select-none font-sans text-white";
   root.innerHTML = `
-    <div data-ref="pad" class="pointer-events-auto absolute inset-0" style="touch-action:none"></div>
-    <div data-ref="ring" class="absolute left-0 top-0 hidden h-[120px] w-[120px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/10 ring-2 ring-white/40">
-      <div data-ref="knob" class="absolute left-1/2 top-1/2 h-12 w-12 rounded-full bg-white/80 shadow-[0_0_16px_rgba(255,255,255,0.6)]"></div>
+    <div data-ref="pad" class="pointer-events-auto absolute left-1/2 -translate-x-1/2 rounded-full" style="touch-action:none;width:${hit * 2}px;height:${hit * 2}px;bottom:max(0.5rem,env(safe-area-inset-bottom))">
+      <div class="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/10 ring-2 ring-white/40" style="width:${RADIUS * 2}px;height:${RADIUS * 2}px">
+        <div data-ref="knob" class="absolute left-1/2 top-1/2 h-12 w-12 rounded-full bg-white/80 shadow-[0_0_16px_rgba(255,255,255,0.6)]" style="transform:translate(-50%,-50%)"></div>
+      </div>
     </div>
     <button data-ref="pause" aria-label="Pause" class="pointer-events-auto absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] grid h-12 w-12 place-items-center rounded-full bg-black/50 text-lg font-black ring-1 ring-white/25 active:bg-white/25">II</button>
-    <div class="absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] flex flex-col items-end gap-2">
-      <button data-ref="recenter" class="pointer-events-auto hidden rounded-full bg-black/50 px-4 py-3 text-xs font-bold uppercase tracking-widest ring-1 ring-white/25 active:bg-white/25">Recenter</button>
-      <button data-ref="toggle" class="pointer-events-auto hidden rounded-full bg-black/50 px-4 py-3 text-xs font-bold uppercase tracking-widest ring-1 ring-white/25 active:bg-white/25"></button>
-    </div>
-    <div data-ref="notice" class="absolute left-1/2 top-[38%] hidden -translate-x-1/2 whitespace-nowrap rounded-full bg-black/60 px-4 py-2 text-sm font-semibold"></div>
   `;
   opts.container.appendChild(root);
 
@@ -83,113 +47,28 @@ export function createMobileSteering(opts: {
     return el;
   };
   const pad = ref("pad");
-  const ring = ref("ring");
   const knob = ref("knob");
   const pauseButton = ref("pause");
-  const recenterButton = ref("recenter");
-  const toggleButton = ref("toggle");
-  const notice = ref("notice");
 
   let active = matchMedia("(pointer: coarse)").matches;
-  let tilt: "idle" | "pending" | "on" | "blocked" = "idle";
-  let useTilt = false;
   let shown = false;
-
-  let sample: { beta: number; gamma: number } | null = null;
-  let neutral = { roll: 0, pitch: 0 };
-  let needsCalibration = true;
-  let sensorTimer = 0;
-
-  let dragId: number | null = null;
-  const dragOrigin = { x: 0, y: 0 };
-  const dragStick = { x: 0, y: 0 };
+  let thumbId: number | null = null;
+  const thumbStick = { x: 0, y: 0 };
   let releaseStick = false;
-  let noticeTimer = 0;
 
-  function say(text: string) {
-    notice.textContent = text;
-    notice.classList.remove("hidden");
-    clearTimeout(noticeTimer);
-    noticeTimer = window.setTimeout(() => notice.classList.add("hidden"), 3000);
+  function placeThumb(e: PointerEvent) {
+    // offsetX/Y are in the pad's own frame, which stays right when holdPortrait turns the game. Touch
+    // pointers stay captured by the pad, so these keep counting once the thumb slides past it.
+    const { x, y } = thumbToStick(e.offsetX - hit, e.offsetY - hit);
+    thumbStick.x = x;
+    thumbStick.y = y;
+    knob.style.transform = `translate(calc(-50% + ${x * RADIUS}px), calc(-50% + ${-y * RADIUS}px))`;
   }
 
-  function setUseTilt(on: boolean) {
-    useTilt = on;
-    recenterButton.classList.toggle("hidden", !on);
-    toggleButton.classList.toggle("hidden", tilt !== "on");
-    toggleButton.textContent = on ? "Use touch" : "Use tilt";
-    if (on) {
-      dragId = null;
-      ring.classList.add("hidden");
-      needsCalibration = true;
-    }
-  }
-
-  function currentTilt() {
-    if (!sample) return null;
-    return screenTilt(screenGravity(sample.beta, sample.gamma));
-  }
-
-  function calibrate() {
-    const t = currentTilt();
-    if (t) neutral = t;
-    needsCalibration = false;
-  }
-
-  function blockTilt(message: string) {
-    tilt = "blocked";
-    window.removeEventListener("deviceorientation", onOrientation);
-    setUseTilt(false);
-    say(message);
-  }
-
-  const onOrientation = (e: DeviceOrientationEvent) => {
-    // Desktop Chrome fires a single all-null event when there is no sensor.
-    if (e.beta === null || e.gamma === null) return;
-    sample = { beta: e.beta, gamma: e.gamma };
-    if (tilt === "pending") {
-      tilt = "on";
-      clearTimeout(sensorTimer);
-      setUseTilt(true);
-    }
-  };
-
-  function listen() {
-    tilt = "pending";
-    window.addEventListener("deviceorientation", onOrientation);
-    sensorTimer = window.setTimeout(() => {
-      if (tilt === "pending") blockTilt("No tilt sensor — drag to steer");
-    }, SENSOR_TIMEOUT_MS);
-  }
-
-  /**
-   * Asks for motion-sensor access. Must run synchronously inside a tap/click handler: iOS Safari
-   * rejects `requestPermission()` outside a user gesture. Safe to call on every gesture; only the
-   * first call on a touch device does anything.
-   */
-  function requestTilt() {
-    if (!active || tilt !== "idle") return;
-    if (typeof DeviceOrientationEvent === "undefined") {
-      blockTilt("Tilt needs HTTPS — drag to steer");
-      return;
-    }
-    // lib.dom does not declare the WebKit-only static, which iOS requires before any events fire.
-    const permissionApi = DeviceOrientationEvent as typeof DeviceOrientationEvent & {
-      requestPermission?: () => Promise<"granted" | "denied">;
-    };
-    if (!permissionApi.requestPermission) {
-      listen();
-      return;
-    }
-    tilt = "pending";
-    permissionApi.requestPermission().then(
-      (state) => {
-        tilt = "idle";
-        if (state === "granted") listen();
-        else blockTilt("Motion access denied — drag to steer");
-      },
-      () => blockTilt("Motion access unavailable — drag to steer"),
-    );
+  function releaseThumb() {
+    thumbId = null;
+    releaseStick = true;
+    knob.style.transform = "translate(-50%, -50%)";
   }
 
   const onPointerType = (e: PointerEvent) => {
@@ -199,40 +78,17 @@ export function createMobileSteering(opts: {
 
   const onPadDown = (e: PointerEvent) => {
     e.preventDefault();
-    if (useTilt || dragId !== null) return;
-    // Touch pointers are implicitly captured by the element they start on; the pad covers the screen.
-    dragId = e.pointerId;
-    // offsetX/Y are in the pad's own frame, which stays right when holdPortrait turns the game.
-    // The pad fills the root, so they also place the ring.
-    dragOrigin.x = e.offsetX;
-    dragOrigin.y = e.offsetY;
-    dragStick.x = 0;
-    dragStick.y = 0;
-    ring.style.left = `${e.offsetX}px`;
-    ring.style.top = `${e.offsetY}px`;
-    knob.style.transform = "translate(-50%, -50%)";
-    ring.classList.remove("hidden");
+    if (thumbId !== null) return;
+    thumbId = e.pointerId;
+    placeThumb(e);
   };
 
   const onPadMove = (e: PointerEvent) => {
-    if (e.pointerId !== dragId) return;
-    let x = (e.offsetX - dragOrigin.x) / TOUCH_REACH;
-    let y = -(e.offsetY - dragOrigin.y) / TOUCH_REACH;
-    const len = Math.hypot(x, y);
-    if (len > 1) {
-      x /= len;
-      y /= len;
-    }
-    dragStick.x = x;
-    dragStick.y = y;
-    knob.style.transform = `translate(calc(-50% + ${x * TOUCH_REACH}px), calc(-50% + ${-y * TOUCH_REACH}px))`;
+    if (e.pointerId === thumbId) placeThumb(e);
   };
 
   const onPadUp = (e: PointerEvent) => {
-    if (e.pointerId !== dragId) return;
-    dragId = null;
-    releaseStick = true;
-    ring.classList.add("hidden");
+    if (e.pointerId === thumbId) releaseThumb();
   };
 
   const onVisibility = () => {
@@ -244,11 +100,6 @@ export function createMobileSteering(opts: {
   pad.addEventListener("pointerup", onPadUp);
   pad.addEventListener("pointercancel", onPadUp);
   pauseButton.addEventListener("click", () => opts.onPause());
-  recenterButton.addEventListener("click", () => {
-    calibrate();
-    say("Recentered");
-  });
-  toggleButton.addEventListener("click", () => setUseTilt(!useTilt));
   window.addEventListener("pointerdown", onPointerType, true);
   window.addEventListener("pointermove", onPointerType, true);
   document.addEventListener("visibilitychange", onVisibility);
@@ -258,34 +109,19 @@ export function createMobileSteering(opts: {
     get active() {
       return active;
     },
-    requestTilt,
     /** Call once per frame before the simulation reads `stick`. */
-    update(dt: number) {
-      const steering = opts.isSteering();
-      const show = active && steering;
+    update() {
+      const show = active && opts.isSteering();
       if (show !== shown) {
         shown = show;
         root.classList.toggle("hidden", !show);
-        if (!show && dragId !== null) {
-          dragId = null;
-          ring.classList.add("hidden");
-        }
+        if (!show && thumbId !== null) releaseThumb();
       }
-      // Off the flight screens the neutral pose follows the phone, so whatever grip the player
-      // has when they tap Fly / Retry / Resume becomes level flight.
-      if (!steering || needsCalibration) calibrate();
       if (!show) return;
 
-      if (useTilt) {
-        const t = currentTilt();
-        if (!t) return;
-        const target = tiltToStick(t, neutral);
-        const k = 1 - Math.exp(-SMOOTHING * dt);
-        stick.x += (target.x - stick.x) * k;
-        stick.y += (target.y - stick.y) * k;
-      } else if (dragId !== null) {
-        stick.x = dragStick.x;
-        stick.y = dragStick.y;
+      if (thumbId !== null) {
+        stick.x = thumbStick.x;
+        stick.y = thumbStick.y;
       } else if (releaseStick) {
         releaseStick = false;
         stick.x = 0;
@@ -293,9 +129,6 @@ export function createMobileSteering(opts: {
       }
     },
     dispose() {
-      clearTimeout(sensorTimer);
-      clearTimeout(noticeTimer);
-      window.removeEventListener("deviceorientation", onOrientation);
       window.removeEventListener("pointerdown", onPointerType, true);
       window.removeEventListener("pointermove", onPointerType, true);
       document.removeEventListener("visibilitychange", onVisibility);

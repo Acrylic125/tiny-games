@@ -39,7 +39,7 @@ export function createHud(container: HTMLElement) {
         <div data-ref="score" class="text-3xl font-black tabular-nums leading-none">0</div>
         <div data-ref="time" class="mt-1 font-mono text-sm text-white/70">0:00.0</div>
       </div>
-      <div class="absolute bottom-5 left-1/2 flex -translate-x-1/2 items-end gap-3 pointer-coarse:bottom-20">
+      <div class="absolute bottom-5 left-1/2 flex -translate-x-1/2 items-end gap-3 pointer-coarse:bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+12.5rem)]">
         <div class="${PANEL} w-28 text-center">
           <div data-ref="speed" class="text-2xl font-bold tabular-nums leading-none">0</div>
           <div class="mt-1 text-[10px] uppercase tracking-[0.2em] text-white/55">km/h</div>
