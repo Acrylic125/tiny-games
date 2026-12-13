@@ -33,16 +33,17 @@ stick takes over when motion access is denied or there is no sensor; on-screen p
   ±90° and beta flips 180° exactly when a landscape phone passes upright (the POC measured a 179° raw jump
   while the stick stays continuous). Roll (right edge down) steers right; tilting the top edge toward the
   player climbs, away dives. 28° roll / 22° pitch is full stick, 2.5° deadzone, smoothed.
-- **Screen rotation:** taken from gravity (the edge nearest the floor is the bottom of the screen). This
-  doesn't depend on `screen.orientation.angle`'s sign convention, which can't be confirmed on iOS without
-  hardware. It falls back to the API angle when the phone is near flat. No landscape lock is needed;
-  portrait works too.
+- **Screen rotation:** flight is portrait-only (`glide-mobile-performance.md`, "Portrait lock"), so the
+  screen frame is always the device's portrait frame and tilt needs no rotation handling. The earlier
+  gravity-derived screen quadrant and the recalibrate-on-rotate listener were removed: on an iPhone, a hard
+  roll can make iOS rotate the viewport mid-flight, and recalibrating there turned that roll into level flight.
 - **Neutral pose / drift:** off the flight screens the neutral pose follows the phone, so the grip at
-  Fly / Retry / Resume becomes level flight. A Recenter button resets it mid-flight, and screen rotation
-  recalibrates. Beta/gamma are gravity-referenced sensor fusion, so pitch/roll don't drift. Only alpha
-  (compass) drifts, and it isn't used.
+  Fly / Retry / Resume becomes level flight. A Recenter button resets it mid-flight. Beta/gamma are
+  gravity-referenced sensor fusion, so pitch/roll don't drift. Only alpha (compass) drifts, and it isn't used.
 - **Fallbacks:** denied, unavailable, or no event within 1.5 s gives a floating drag stick (anchored where
-  the thumb lands, recentres on release). The player can switch between tilt and touch with a button.
+  the thumb lands, recentres on release). It reads `offsetX/Y`, which stay in the pad's own frame when the
+  portrait hold rotates the game; `clientX/Y` would steer sideways. The player can switch between tilt
+  and touch with a button.
 - **Pause without Esc:** a pause button during flight, plus auto-pause when the page is hidden.
 - **Testing on a phone:** `pnpm exec next dev --experimental-https -H <LAN IP>` makes a mkcert cert that
   includes the IP (gitignored `certificates/`), and the started hostname passes Next's dev-origin check. The
