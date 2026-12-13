@@ -1,6 +1,7 @@
 import * as THREE from "three/webgpu";
-import { float, length, luminance, mix, mrt, normalView, output, pass, screenUV, smoothstep, vec2, vec3, vec4 } from "three/tsl";
+import { float, length, luminance, mix, mrt, normalView, output, pass, renderOutput, screenUV, smoothstep, vec2, vec3, vec4 } from "three/tsl";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
+import { fxaa } from "three/addons/tsl/display/FXAANode.js";
 import { ao } from "three/addons/tsl/display/GTAONode.js";
 import { enterFullscreen, exitFullscreen, isFullscreen, onFullscreenChange } from "@/lib/fullscreen";
 import type { GameModule } from "../types";
@@ -24,6 +25,10 @@ type Mode = "loading" | "menu" | "countdown" | "flying" | "paused" | "crashed" |
 const STICK_SENSITIVITY = 1 / 240;
 const OFF_COURSE_WARN = 170;
 const OFF_COURSE_FAIL = 260;
+const LOW_POWER_MAX_PIXEL_RATIO = 1.5;
+const LOW_POWER_MIN_PIXEL_RATIO = 1;
+/** Average flight frame time above which a phone steps its render scale down (below ~50 fps). */
+const SLOW_FRAME = 1 / 50;
 
 /** Overall progress range and label of each load stage. Weights roughly follow measured time. */
 const STAGES = {
@@ -131,6 +136,15 @@ const glide: GameModule = {
     let viewW = width;
     let viewH = height;
 
+    // Phones are fill-rate bound at desktop settings, so they drop GTAO (and its normal MRT), swap 4x
+    // MSAA on half-float targets for FXAA, halve the shadow map and render at a lower, adaptive scale.
+    const lowPower = matchMedia("(pointer: coarse)").matches;
+    let pixelRatio = renderer.getPixelRatio();
+    if (lowPower) {
+      pixelRatio = Math.min(window.devicePixelRatio, LOW_POWER_MAX_PIXEL_RATIO);
+      renderer.setPixelRatio(pixelRatio);
+    }
+
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
     renderer.shadowMap.enabled = true;
@@ -140,28 +154,41 @@ const glide: GameModule = {
     const camera = new THREE.PerspectiveCamera(70, width / height, 0.5, 4000);
 
     const pipeline = new THREE.RenderPipeline(renderer);
-    const scenePass = pass(scene, camera);
-    // Screen-space AO grounds props on the terrain and in each other's crevices. It fades out with
-    // distance so fogged scenery and the sky stay clean.
-    scenePass.setMRT(mrt({ output, normal: normalView }));
-    const aoPass = ao(scenePass.getTextureNode("depth"), scenePass.getTextureNode("normal"), camera);
-    aoPass.resolutionScale = 0.5;
-    aoPass.radius.value = 5;
-    aoPass.thickness.value = 6;
-    const aoFade = smoothstep(260, 60, scenePass.getViewZNode().negate());
-    const occlusion = mix(float(1), aoPass.getTextureNode().r, aoFade.mul(0.8));
+    const scenePass = pass(scene, camera, lowPower ? { samples: 0 } : {});
     const sceneColor = scenePass.getTextureNode("output");
+    let lit = sceneColor.rgb;
+    let aoPass: ReturnType<typeof ao> | null = null;
+    if (!lowPower) {
+      // Screen-space AO grounds props on the terrain and in each other's crevices. It fades out with
+      // distance so fogged scenery and the sky stay clean.
+      scenePass.setMRT(mrt({ output, normal: normalView }));
+      aoPass = ao(scenePass.getTextureNode("depth"), scenePass.getTextureNode("normal"), camera);
+      aoPass.resolutionScale = 0.5;
+      aoPass.radius.value = 5;
+      aoPass.thickness.value = 6;
+      const aoFade = smoothstep(260, 60, scenePass.getViewZNode().negate());
+      lit = lit.mul(mix(float(1), aoPass.getTextureNode().r, aoFade.mul(0.8)));
+    }
     const bloomPass = bloom(sceneColor, 0.65, 0.45, 1.0);
-    const lit = sceneColor.rgb.mul(occlusion).add(bloomPass.rgb);
+    lit = lit.add(bloomPass.rgb);
     // Gentle saturation lift and vignette: pulls the eye to the glider and makes colours less flat.
     const graded = mix(vec3(luminance(lit)), lit, 1.12);
     const edge = length(screenUV.sub(0.5).mul(vec2(1.25, 1)));
-    pipeline.outputNode = vec4(graded.mul(mix(float(0.72), float(1), smoothstep(0.85, 0.3, edge))), 1);
+    const finalColor = vec4(graded.mul(mix(float(0.72), float(1), smoothstep(0.85, 0.3, edge))), 1);
+    let fxaaPass: ReturnType<typeof fxaa> | null = null;
+    if (lowPower) {
+      // FXAA expects tone-mapped sRGB input, so the colour transform moves into the graph.
+      fxaaPass = fxaa(renderOutput(finalColor));
+      pipeline.outputColorTransform = false;
+      pipeline.outputNode = fxaaPass;
+    } else {
+      pipeline.outputNode = finalColor;
+    }
 
     const hemi = new THREE.HemisphereLight();
     const sun = new THREE.DirectionalLight();
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.setScalar(lowPower ? 1024 : 2048);
     Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, near: 10, far: 800 });
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.6;
@@ -844,10 +871,32 @@ const glide: GameModule = {
     }
 
     let last = performance.now();
+    // Phones vary too much for one render scale, so flight steps it down while it can't hold ~50 fps.
+    // It never steps back up: probing would oscillate, and a 30 Hz cap (iOS Low Power Mode) is
+    // indistinguishable from a slow GPU, which is why the floor stays at 1.
+    const frameWindow = { elapsed: 0, frames: 0 };
+
     renderer.setAnimationLoop((now: number) => {
-      const dt = Math.min((now - last) / 1000, 1 / 20);
+      const elapsed = (now - last) / 1000;
+      const dt = Math.min(elapsed, 1 / 20);
       last = now;
       mobile.update(dt);
+
+      if (lowPower && mode === "flying" && pixelRatio > LOW_POWER_MIN_PIXEL_RATIO) {
+        frameWindow.elapsed += elapsed;
+        frameWindow.frames++;
+        if (frameWindow.elapsed > 2) {
+          if (frameWindow.elapsed / frameWindow.frames > SLOW_FRAME) {
+            pixelRatio = Math.max(LOW_POWER_MIN_PIXEL_RATIO, pixelRatio - 0.25);
+            renderer.setPixelRatio(pixelRatio);
+          }
+          frameWindow.elapsed = 0;
+          frameWindow.frames = 0;
+        }
+      } else {
+        frameWindow.elapsed = 0;
+        frameWindow.frames = 0;
+      }
 
       if (level && mode !== "paused" && mode !== "loading") {
         levelTime += dt;
@@ -991,7 +1040,10 @@ const glide: GameModule = {
         hud.dispose();
         mobile.dispose();
         bloomPass.dispose();
-        aoPass.dispose();
+        aoPass?.dispose();
+        // fxaa() renders its input to an internal target that disposing the FXAA node leaves behind.
+        fxaaPass?.textureNode.dispose();
+        fxaaPass?.dispose();
         scenePass.dispose();
         pipeline.dispose();
       },

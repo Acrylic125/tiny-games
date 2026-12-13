@@ -1,7 +1,8 @@
 import type { LevelDef } from "./level";
 import type { RingState } from "./rings";
 
-const PANEL = "rounded-2xl bg-black/35 px-4 py-3 ring-1 ring-white/15 backdrop-blur-md";
+// No backdrop blur: over a canvas that changes every frame, phones re-blur each panel every frame.
+const PANEL = "rounded-2xl bg-black/45 px-4 py-3 ring-1 ring-white/15";
 const BUTTON =
   "pointer-events-auto rounded-xl bg-white px-5 py-2.5 text-sm font-semibold text-neutral-900 shadow-lg transition hover:scale-[1.03] hover:bg-white/90 active:scale-[0.98]";
 const GHOST_BUTTON =
@@ -11,6 +12,11 @@ export function formatTime(seconds: number) {
   const m = Math.floor(seconds / 60);
   const s = seconds - m * 60;
   return `${m}:${s.toFixed(1).padStart(4, "0")}`;
+}
+
+/** Assigning textContent replaces the text node even when unchanged, which re-lays out the HUD every frame. */
+function setText(el: HTMLElement, text: string) {
+  if (el.textContent !== text) el.textContent = text;
 }
 
 const stars = (n: number) => "★".repeat(n) + "☆".repeat(3 - n);
@@ -283,23 +289,23 @@ export function createHud(container: HTMLElement) {
       marker: { x: number; y: number; offscreen: boolean; angle: number; distance: number } | null;
       warning: string | null;
     }) {
-      els.rings.textContent = String(f.rings);
-      els.score.textContent = String(f.score);
-      els.time.textContent = formatTime(f.time);
-      els.speed.textContent = String(Math.round(f.speed * 3.6));
-      els.alt.textContent = String(Math.max(0, Math.round(f.altitude)));
+      setText(els.rings, String(f.rings));
+      setText(els.score, String(f.score));
+      setText(els.time, formatTime(f.time));
+      setText(els.speed, String(Math.round(f.speed * 3.6)));
+      setText(els.alt, String(Math.max(0, Math.round(f.altitude))));
       els.stick.style.transform = `translate(calc(-50% + ${f.stick.x * 72}px), calc(-50% + ${-f.stick.y * 72}px))`;
       if (f.marker) {
         els.marker.classList.remove("hidden");
         els.marker.style.transform = `translate(${f.marker.x}px, ${f.marker.y}px)`;
-        els.markerIcon.textContent = f.marker.offscreen ? "➤" : "◆";
+        setText(els.markerIcon, f.marker.offscreen ? "➤" : "◆");
         els.markerIcon.style.rotate = f.marker.offscreen ? `${f.marker.angle}rad` : "0rad";
-        els.markerDist.textContent = `${Math.round(f.marker.distance)} m`;
+        setText(els.markerDist, `${Math.round(f.marker.distance)} m`);
       } else {
         els.marker.classList.add("hidden");
       }
       els.warning.classList.toggle("hidden", !f.warning);
-      if (f.warning) els.warning.textContent = f.warning;
+      if (f.warning) setText(els.warning, f.warning);
     },
 
     toast(text: string, color = "#ffffff") {
