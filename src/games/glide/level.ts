@@ -3,8 +3,17 @@ import type { CourseDef, CourseNode } from "./course";
 import type { ParticleDef, SkyDef } from "./sky";
 import type { TerrainDef } from "./terrain";
 import type { World } from "./world";
+import type { FlightState } from "./flight";
+
+export type Cutscene = {
+  reset(): void;
+  /** True while the sequence owns flight and camera. */
+  step(flight: FlightState, dt: number): boolean;
+  frame(camera: THREE.PerspectiveCamera): void;
+};
 
 export type LevelRuntime = {
+  cutscene?: Cutscene;
   update?: (t: number, dt: number) => void;
   /** Initial upward velocity for a level starting on a stationary deck. */
   launchLift?: number;
@@ -17,6 +26,9 @@ export type LevelRuntime = {
   landingYaw?: number;
   /** Usable deck radius. Touching down from above also finishes, before scenery collision checks. */
   landingRadius?: number;
+  requireLanding?: boolean;
+  showcase?: () => void;
+  touchdownView?: (camera: THREE.PerspectiveCamera, progress: number) => void;
 };
 
 export interface LevelDef {
@@ -48,7 +60,7 @@ export interface LevelDef {
    * Places scenery. Runs on the main thread during loading: keep it cheap, or make it async and
    * `await world.slice()` inside long loops so the loading screen stays smooth.
    */
-  build: (world: World) => LevelRuntime | Promise<LevelRuntime>;
+  build: (world: World, panorama?: THREE.Texture) => LevelRuntime | Promise<LevelRuntime>;
 }
 
 /** Course nodes on a circle around (cx, cz). Angles in degrees; θ=90 sits at +x heading -z. */

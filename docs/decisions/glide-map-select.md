@@ -9,7 +9,7 @@ orientations, and still look right with no maps, one map, or a map that has no p
 - `src/games/glide/hud.ts` — `showMenu` markup. Takes the initially selected index and `{ select, fly }` handlers.
 - `src/games/glide/level.ts` — `LevelDef.preview?: string` (URL of the still); `card` is the fallback behind it.
 - `src/games/glide/capture.ts` — dev-only capture: `previewCaptureId()` reads `?capture=<id>`, `grabPreview()`
-  crops the canvas to 16:9 and encodes 960×540 WebP.
+  crops the canvas to 16:9 and encodes 1920×1080 WebP (full-bleed on the home page).
 - `src/games/glide/index.ts` — startup branch: with `?capture=<id>` (development only) it loads that level instead
   of opening the menu, and sets `window.__glidePreview` to the WebP data URL. Also adds an `afterRender` hook to
   the frame loop.
@@ -17,7 +17,7 @@ orientations, and still look right with no maps, one map, or a map that has no p
   (`--enable-unsafe-webgpu`, real Metal adapter on macOS) and drives it over the DevTools protocol with Node's
   built-in WebSocket, so there are no new dependencies. It loads the capture URL from the running dev server and
   writes `public/games/glide/previews/<id>.webp`.
-- `public/games/glide/previews/` — committed stills (~10–100 KB each).
+- `public/games/glide/previews/` — committed stills (~150–250 KB each).
 
 ## Impact
 - **Previews are captured, not hand-made.** A still is the level's showcase camera at its opening orbit angle

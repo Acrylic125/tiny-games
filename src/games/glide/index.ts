@@ -5,6 +5,7 @@ import { fxaa } from "three/addons/tsl/display/FXAANode.js";
 import { ao } from "three/addons/tsl/display/GTAONode.js";
 import { enterFullscreen, exitFullscreen, isFullscreen, onFullscreenChange } from "@/lib/fullscreen";
 import { holdPortrait } from "@/lib/orientation";
+import { bestKey, parseBest } from "../bests";
 import type { GameModule } from "../types";
 import { loadAssets } from "./assets";
 import { grabPreview, previewCaptureId } from "./capture";
@@ -79,7 +80,19 @@ async function loadLevel(index: number, signal: AbortSignal, report: Report) {
 
   stage(report, "course");
   const course = buildCourse(def.course);
-  const atmosphere = createAtmosphere(def.sky);
+  let panorama: THREE.Texture | undefined;
+  if (def.sky.panorama) {
+    try {
+      const map = await new THREE.TextureLoader().loadAsync(def.sky.panorama.url);
+      map.colorSpace = THREE.SRGBColorSpace;
+      cleanup.push(() => map.dispose());
+      panorama = map;
+    } catch (err) {
+      dispose();
+      throw err;
+    }
+  }
+  const atmosphere = createAtmosphere(def.sky, panorama);
   await checkpoint();
 
   let terrain;
@@ -99,7 +112,7 @@ async function loadLevel(index: number, signal: AbortSignal, report: Report) {
   const buildProgress = stage(report, "world");
   const world = createWorld(course, terrain.ground, assets, def.sky.rim);
   cleanup.push(() => disposeTree(world.group));
-  const runtime = await def.build(world);
+  const runtime = await def.build(world, panorama);
   buildProgress(0.7);
   await checkpoint();
   const visuals = await createCourseVisuals(course, terrain.ground, { gate: !runtime.landing && !runtime.portalRadius });
@@ -120,8 +133,7 @@ type Level = Awaited<ReturnType<typeof loadLevel>>;
 
 function readBest(id: string) {
   try {
-    const [score, stars] = (localStorage.getItem(`glide:best:${id}`) ?? "0:0").split(":").map(Number);
-    if (Number.isFinite(score) && Number.isFinite(stars)) return { score, stars };
+    return parseBest(localStorage.getItem(bestKey("glide", id)));
   } catch {
     // Storage can be unavailable (private mode, blocked site data); bests are a nicety.
   }
@@ -130,7 +142,7 @@ function readBest(id: string) {
 
 function writeBest(id: string, score: number, stars: number) {
   try {
-    localStorage.setItem(`glide:best:${id}`, `${score}:${stars}`);
+    localStorage.setItem(bestKey("glide", id), `${score}:${stars}`);
   } catch {
     // See readBest.
   }
@@ -222,8 +234,8 @@ const glide: GameModule = {
     /** Fullscreen is held while a map is played (loading, flight, pause, results) and released on the menu. */
     let wantFullscreen = false;
     let fullscreenLost = false;
-    /** Play is portrait-only on phones; the menu follows the device. */
     let releasePortrait: (() => void) | null = null;
+    let inCutscene = false;
 
     const stick = { x: 0, y: 0 };
     /** Cheat: flies the course spline through every ring and ignores crashes. Persists across runs. */
@@ -231,7 +243,7 @@ const glide: GameModule = {
     const mobile = createMobileSteering({
       container,
       stick,
-      isSteering: () => mode === "flying" || mode === "countdown",
+      isSteering: () => (mode === "flying" && !inCutscene) || mode === "countdown",
       onPause: pause,
     });
     const env = { wind: new THREE.Vector3(), drag: 0 };
@@ -408,24 +420,23 @@ const glide: GameModule = {
       capturePointer();
       releasePortrait ??= holdPortrait(container);
       void enterFullscreen(container).then((native) => {
-        if (!native) return;
-        // Android only; desktop and iOS reject, which is fine. iPhone is held upright by holdPortrait.
+        if (!native || !wantFullscreen) return;
         const orientation = screen.orientation as ScreenOrientation & { lock?: (o: "portrait") => Promise<void> };
         orientation.lock?.("portrait").catch(() => {});
       });
     }
 
-    function openMenu() {
+    // Returning from a course keeps it selected, matching the backdrop that is already loaded.
+    function openMenu(selected = pending?.index ?? level?.index ?? 0) {
       mode = "menu";
       wantFullscreen = false;
       exitFullscreen(container);
       releasePortrait?.();
       releasePortrait = null;
+      inCutscene = false;
       glider.root.visible = false;
       for (const t of trails) t.mesh.visible = false;
       if (document.pointerLockElement === canvas) document.exitPointerLock();
-      // Returning from a course keeps it selected, matching the backdrop that is already loaded.
-      const selected = pending?.index ?? level?.index ?? 0;
       hud.showMenu(levels, levels.map((l) => readBest(l.id)), selected, {
         select: (i) => void showBackdrop(i),
         fly: (i) => {
@@ -472,6 +483,8 @@ const glide: GameModule = {
 
     function startRun() {
       if (!level) return;
+      inCutscene = false;
+      level.runtime.cutscene?.reset();
       const c = level.course;
       const t = c.start.tangent;
       run.flight = createFlightState(c.start.position, Math.atan2(-t.x, -t.z));
@@ -530,7 +543,7 @@ const glide: GameModule = {
 
     const onMouseMove = (e: MouseEvent) => {
       // Touch taps emit compatibility mouse events that would yank the absolute-cursor stick.
-      if (mobile.active || (mode !== "flying" && mode !== "countdown")) return;
+      if (inCutscene || mobile.active || (mode !== "flying" && mode !== "countdown")) return;
       if (document.pointerLockElement === canvas) {
         stick.x += e.movementX * STICK_SENSITIVITY;
         stick.y -= e.movementY * STICK_SENSITIVITY;
@@ -581,7 +594,7 @@ const glide: GameModule = {
           enterPlay();
           startRun();
         },
-        menu: openMenu,
+        menu: () => openMenu(),
       });
     }
 
@@ -686,7 +699,7 @@ const glide: GameModule = {
             enterPlay();
             void play((level?.index ?? 0) + 1);
           },
-          menu: openMenu,
+          menu: () => openMenu(),
         },
       );
     }
@@ -718,6 +731,18 @@ const glide: GameModule = {
       if (!level) return;
       const f = run.flight;
       const { course, world, terrain } = level;
+      const scripted = level.runtime.cutscene?.step(f, dt) ?? false;
+      if (scripted !== inCutscene) {
+        inCutscene = scripted;
+        stick.x = stick.y = 0;
+        hud.setFlightVisible(!scripted);
+        for (const trail of trails) trail.reset(f.position);
+        if (!scripted) {
+          run.progress = course.nearest(f.position, run.progress).index;
+          run.autoDistance = course.distances[run.progress];
+        }
+      }
+      if (scripted) return;
       prev.copy(f.position);
 
       env.wind.set(0, 0, 0);
@@ -830,6 +855,15 @@ const glide: GameModule = {
         }
         return;
       }
+      if (landing && level.runtime.requireLanding) {
+        // Allow a low approach to flare onto the summit, but flying high over it misses.
+        if (finishD !== null && finishD < (landingRadius ?? 0) && Math.abs(f.position.y - landing.y) < 6) {
+          completeRun();
+        } else if (tmp.copy(f.position).sub(landing).dot(end.tangent) > (landingRadius ?? 0)) {
+          crash("You missed the summit.");
+        }
+        return;
+      }
       if ((finishD !== null && finishD < 40) || run.progress >= course.samples.length - 2) {
         completeRun();
       }
@@ -902,6 +936,7 @@ const glide: GameModule = {
 
     function placeMenuCamera(t: number) {
       if (!level) return;
+      level.runtime.showcase?.();
       const s = level.def.showcase;
       const a = s.sweep ? Math.sin(t * 0.18) * s.sweep : t * 0.05;
       camera.position.set(s.center[0] + Math.sin(a) * s.radius, s.center[1] + s.height, s.center[2] + Math.cos(a) * s.radius);
@@ -1053,7 +1088,8 @@ const glide: GameModule = {
       } else if (mode === "flying") {
         stepRun(dt);
         syncGlider();
-        chaseCamera(dt);
+        if (inCutscene) level?.runtime.cutscene?.frame(camera);
+        else chaseCamera(dt);
       } else if (mode === "crashed") {
         const f = run.flight;
         f.velocity.multiplyScalar(Math.exp(-2.5 * dt)).y -= 20 * dt;
@@ -1100,6 +1136,7 @@ const glide: GameModule = {
           }
           syncGlider();
           chaseCamera(dt);
+          level?.runtime.touchdownView?.(camera, 1 - run.doneTimer / 1.6);
           run.doneTimer -= dt;
           if (run.doneTimer <= 0) finish(false);
         }
@@ -1112,14 +1149,14 @@ const glide: GameModule = {
 
       if (level) {
         const showcasing = mode === "menu" || mode === "loading";
-        level.visuals.group.visible = !showcasing;
+        level.visuals.group.visible = !showcasing && !inCutscene;
         // Cover the entire colony in the orbit view, then recover fine shadows in flight.
         const extent = showcasing ? level.def.showcase.radius * 0.8 : 90;
         if (sun.shadow.camera.right !== extent) {
           Object.assign(sun.shadow.camera, { left: -extent, right: extent, top: extent, bottom: -extent });
           sun.shadow.camera.updateProjectionMatrix();
         }
-        level.guide.update(dt, run.flight.position, run.progress, run.nextRing, mode === "flying" || mode === "countdown");
+        level.guide.update(dt, run.flight.position, run.progress, run.nextRing, !inCutscene && (mode === "flying" || mode === "countdown"));
         level.particles.center.value.copy(camera.position);
         sun.position.copy(sun.target.position).addScaledVector(sunDir, 400);
       }
@@ -1159,8 +1196,10 @@ const glide: GameModule = {
     } else {
       // The menu is usable at once; the first course loads behind it as the live backdrop, and a pick
       // of that course joins the in-flight load instead of starting over.
-      openMenu();
-      if (levels.length > 0) void showBackdrop(0, true);
+      // `?course=<id>` comes from the home page's course panels; an unknown id falls back to the first course.
+      const first = Math.max(0, levels.findIndex((l) => l.id === new URLSearchParams(location.search).get("course")));
+      openMenu(first);
+      if (levels.length > 0) void showBackdrop(first, true);
     }
 
     return {
@@ -1175,6 +1214,7 @@ const glide: GameModule = {
         pending?.abort.abort();
         stopFullscreenWatch();
         exitFullscreen(container);
+        wantFullscreen = false;
         releasePortrait?.();
         window.removeEventListener("mousemove", onMouseMove);
         window.removeEventListener("keydown", onKeyDown);

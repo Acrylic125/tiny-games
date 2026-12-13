@@ -17,6 +17,7 @@ import {
   vec4,
   vertexColor,
 } from "three/tsl";
+import { moonBaseCourse } from "../courses";
 import { at, clearOfCourse, fbm, instanced, model, models, ridged, rng, type LevelDef } from "../level";
 import type { World } from "../world";
 
@@ -638,13 +639,8 @@ async function buildMoonBase(world: World) {
 }
 
 export const moonBase: LevelDef = {
-  id: "moon-base",
+  ...moonBaseCourse,
   models: "/games/glide/moon-base.glb",
-  name: "Moon Base",
-  tagline: "Dive through the orbital station and race the giant wheel above the lunar rift",
-  accent: "#9cc9ff",
-  card: "linear-gradient(160deg, #05070d 0%, #1b2233 55%, #6d6a66 100%)",
-  preview: "/games/glide/previews/moon-base.webp",
   quota: 14,
   par: 120,
   course: {

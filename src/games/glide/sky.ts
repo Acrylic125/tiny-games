@@ -3,6 +3,8 @@ import {
   Fn,
   If,
   atan,
+  asin,
+  texture,
   cameraPosition,
   color,
   cos,
@@ -55,6 +57,8 @@ export interface PlanetDef {
 }
 
 export interface SkyDef {
+  /** Distant panorama centred on the flight heading, projected in angular coordinates. */
+  panorama?: { url: string; elevation: number; width: number; pupilRadius?: number };
   top: string;
   horizon: string;
   /** Below-horizon colour, so terrain seen from above fades into a matching haze. */
@@ -91,7 +95,7 @@ export interface SkyDef {
  * Sky, fog and the sky colour used by reflections. Fog takes its colour from the sky in the same view
  * direction, so distant terrain and mountains melt into the horizon instead of a flat band.
  */
-export function createAtmosphere(def: SkyDef) {
+export function createAtmosphere(def: SkyDef, panorama?: THREE.Texture) {
   const sunVec = new THREE.Vector3(...def.sun.direction).normalize();
   const sunDir = vec3(...sunVec.toArray());
   const sunColor = color(def.sun.color);
@@ -189,6 +193,25 @@ export function createAtmosphere(def: SkyDef) {
   if (def.meteors) background = background.add(shootingStars(def.meteors, dir).mul(smoothstep(-0.01, 0.03, up)));
 
   for (const p of def.planets ?? []) background = planet(p, dir, background, sunVec);
+
+  if (def.panorama && panorama) {
+    const { elevation, width, pupilRadius } = def.panorama;
+    const image = panorama.image as HTMLImageElement;
+    const aspect = image.width / image.height;
+    const q = vec2(atan(dir.x, dir.z.negate()).div(width), asin(up).sub(elevation).mul(aspect / width));
+    let storm = texture(panorama, q.add(0.5)).rgb;
+    if (pupilRadius) {
+      // Let the pupil dilate and glance aside independently of the storm.
+      const glance = sin(time.mul(0.49)).mul(0.021);
+      const r = length(vec2(q.x.mul(aspect).sub(glance), q.y));
+      const aperture = sin(time.mul(0.82)).mul(0.013).add(pupilRadius);
+      const pupil = smoothstep(aperture.sub(0.017), aperture.add(0.019), r);
+      storm = mix(color("#0a0610"), storm, pupil);
+    }
+    const edge = smoothstep(0.5, 0.408, max(q.x.abs(), q.y.abs()));
+    const flare = sin(time.mul(0.52)).mul(0.09).add(1.18);
+    background = mix(background, storm.mul(flare), edge);
+  }
 
   // Fog: smooth exponential-squared haze tinted by the sky behind each fragment, plus valley mist.
   const toFrag = positionWorld.sub(cameraPosition);

@@ -8,8 +8,8 @@ declare global {
   }
 }
 
-const WIDTH = 960;
-const HEIGHT = 540;
+const WIDTH = 1920;
+const HEIGHT = 1080;
 
 export function previewCaptureId() {
   if (process.env.NODE_ENV !== "development") return null;

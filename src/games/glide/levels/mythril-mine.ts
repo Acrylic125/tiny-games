@@ -1,5 +1,6 @@
 import * as THREE from "three/webgpu";
 import { atan, cameraPosition, color, length, mix, mx_noise_float, normalView, positionLocal, positionWorld, sin, smoothstep, time, uv, vec2, vec3, vertexColor } from "three/tsl";
+import { mythrilMineCourse } from "../courses";
 import { instanced, model, models, rng, type LevelDef } from "../level";
 import { mineMouth, mineSlope as slope, mineYaw, moonBase, moonPad, mouthDistance } from "./moon-base";
 import { volumeHit, type Volume, type World } from "../world";
@@ -33,13 +34,8 @@ function chamber(d: number) {
 }
 
 export const mythrilMine: LevelDef = {
-  id: "mythril-mine",
+  ...mythrilMineCourse,
   models: "/games/glide/mythril-mine.glb",
-  name: "Mythril Mine",
-  tagline: "Weave past falling stone and ore carts to the eye of the Underworld",
-  accent: "#79ffeb",
-  card: "linear-gradient(150deg, #150e32, #324087, #33baba)",
-  preview: "/games/glide/previews/mythril-mine.webp",
   quota: 13,
   par: 95,
   course: {
