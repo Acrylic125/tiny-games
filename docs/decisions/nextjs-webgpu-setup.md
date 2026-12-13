@@ -9,7 +9,7 @@ self-contained modules; which games to build is a separate, later decision.
 - `src/games/catalog.ts` — server-safe game metadata (slug, title, description, controls). Drives the home page, `/games/[slug]` static params and metadata.
 - `src/games/loaders.ts` — client-only, code-split `import()` per game, typed against `GameSlug`.
 - `src/games/types.ts` — the `GameModule` contract: `mount(ctx) -> { resize?, dispose }`.
-- `src/games/<slug>/` — one folder per game. `sandbox` is a temporary WebGPU smoke test.
+- `src/games/<slug>/` — one folder per game.
 - `src/components/game-host.tsx` — owns the canvas and `WebGPURenderer`, enforces WebGPU, handles resize and teardown.
 - `src/lib/webgpu.ts` — adapter detection.
 - `src/app/page.tsx`, `src/app/games/[slug]/page.tsx` — library and game routes.

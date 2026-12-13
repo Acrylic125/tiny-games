@@ -18,4 +18,4 @@ Requires a browser with WebGPU (recent Chrome/Edge, Safari 26+). There is no Web
 3. Add its loader to `src/games/loaders.ts` (TypeScript errors until you do).
 
 The game is then listed on the home page and served at `/games/<slug>`.
-See `src/games/sandbox` for a minimal example and `docs/decisions/` for why things are set up this way.
+See `src/games/glide` for a full example and `docs/decisions/` for why things are set up this way.

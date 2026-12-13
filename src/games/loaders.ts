@@ -7,5 +7,5 @@ import type { GameModule } from "./types";
  */
 export const loaders: Record<GameSlug, () => Promise<{ default: GameModule }>> = {
   glide: () => import("./glide"),
-  sandbox: () => import("./sandbox"),
+  "polygone-wrong": () => import("./polygone-wrong"),
 };

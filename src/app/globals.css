@@ -1,14 +1,32 @@
 @import "tailwindcss";
 
 :root {
-  --background: #0a0a0b;
-  --foreground: #ededed;
+  /* Night-sky violet taken from the glide course art, so the page and the cover read as one scene. */
+  --background: #0c0a1c;
+  --foreground: #eceaf6;
+  --muted: #a3a0c4;
+  --line: #262246;
+  --ok: #7ee0b0;
+  --warn: #ffc27a;
   color-scheme: dark;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --font-display: var(--font-unbounded);
+  --animate-settle: settle 1.6s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+
+  @keyframes settle {
+    from {
+      opacity: 0;
+      scale: 1.12;
+    }
+  }
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
