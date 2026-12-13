@@ -10,6 +10,8 @@ The station follows node 3. The launch height accounts for an 8.5 glide slope, a
 
 The menu hides the flight rings and widens the shadow camera for its orbit. Countdown restores the rings and close shadows. The Blender generator imports the architecture, cliffs and ice from `src/games/glide/blender/rift.py`. Rebuild with the Moon Base command in `src/games/glide/blender/build.sh` and refresh the map card with `pnpm previews:glide moon-base` against the development server.
 
+Touching down from above inside the pad's 22 m deck radius also finishes the run. The swept contact test runs before scenery collision, so a low approach onto the front of the deck cannot crash before crossing the invisible finish line. The glider must clear the rim; side impacts remain collisions. The 14-ring quota still determines whether a completed run passes.
+
 ## Verification
 
 Nine simulated runs at different meteor phases used the generated terrain, level colliders, hazards and flight integrator. Each reached the pad with all 21 score rings in about 108 seconds. The quota is 14 and par is 120 seconds. WebGPU captures checked the menu, launch, wheel approach and final turn. A collision sweep sampled the menu orbit at one-degree intervals.

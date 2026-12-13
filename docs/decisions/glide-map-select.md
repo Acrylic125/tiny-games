@@ -6,7 +6,7 @@ first), so each card now shows a still of its map. The screen has to work with a
 orientations, and still look right with no maps, one map, or a map that has no preview yet.
 
 ## Surfaces
-- `src/games/glide/hud.ts` — `showMenu` markup. `onPick(index)` is unchanged.
+- `src/games/glide/hud.ts` — `showMenu` markup. Takes the initially selected index and `{ select, fly }` handlers.
 - `src/games/glide/level.ts` — `LevelDef.preview?: string` (URL of the still); `card` is the fallback behind it.
 - `src/games/glide/capture.ts` — dev-only capture: `previewCaptureId()` reads `?capture=<id>`, `grabPreview()`
   crops the canvas to 16:9 and encodes 960×540 WebP.
@@ -40,4 +40,13 @@ orientations, and still look right with no maps, one map, or a map that has no p
   A single map gets a wider card. On screens under 500 px tall (phones in landscape), the subtitle and taglines are
   hidden and cards shrink so everything fits without scrolling. The mouse and keyboard parts of the help line are
   hidden on coarse pointers (`pointer-coarse:`). The ring legend stays.
-- **Accent:** each card's hover/focus ring and its Fly button on hover use the level's `accent`.
+- **Accent:** each card's hover/focus/selected ring, its "Selected" chip, and the Fly button use the level's `accent`.
+- **Select, then fly.** Clicking a card only selects it (`aria-pressed`, accent ring, "Selected" chip) and loads
+  that course as the live backdrop via `show(index)`; the selected course starts from the "Fly <name>" button
+  under the strip. Selection updates in place so the strip keeps its scroll position and focus. Reopening the menu
+  selects the course that is loaded or loading, so returning from a course keeps it selected. Selecting a course
+  while another is still loading aborts that load.
+- **Backdrop transition.** A pick fades the screen (~0.3 s) to that course's preview still (or its `card` gradient)
+  while the old course keeps rendering, then unloads it and loads the new one behind the still. Two frames after
+  it is ready the still fades out (~0.7 s). Because the still is the showcase's opening frame, the reveal has no
+  visible cut. The first course at startup starts covered. Fly or a newer pick cancels a pending reveal.
