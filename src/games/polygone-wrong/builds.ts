@@ -2,7 +2,8 @@ import * as THREE from "three/webgpu";
 import type { GameCtx, SystemFactory } from "./context";
 import type { Events } from "./events";
 import { cellToWorld, type World } from "./hex";
-import { BUILDS, buildCells, type BuildState, type GameState } from "./state";
+import { buildCells, type BuildState, type GameState } from "./state";
+import { maxHp } from "./upgrades";
 
 /**
  * Subtracts `amount` hp from a build. Returns true when this hit destroyed it, in which case the build is
@@ -122,9 +123,30 @@ const BAR_HEIGHTS: Record<BuildState["type"], number> = {
   turret: 2,
   wall: 1.2,
   "carrot-farm": 1.1,
+  spikes: 0.9,
+  ballista: 1.85,
+  workbench: 1.4,
 };
 
 const POOF_SECONDS = 0.6;
+/** Upgrade feedback: the model bounces for this long and throws gold sparks. */
+const UPGRADE_POP_SECONDS = 0.45;
+const UPGRADE_POP_SCALE = 0.22;
+
+const LEVEL_NODE = /(?:^|-)lv-(\d+)(-up)?$/;
+
+/**
+ * Tier convention for build GLBs (and their placeholders): a node named `lv-N` (or `<prefix>-lv-N`) is shown
+ * only at level N; `lv-N-up` is shown from level N on. Untagged nodes always show.
+ */
+export function showLevel(object: THREE.Object3D, level: number) {
+  object.traverse((o) => {
+    const match = LEVEL_NODE.exec(o.name);
+    if (!match) return;
+    const n = Number(match[1]);
+    o.visible = match[2] ? level >= n : level === n;
+  });
+}
 
 /** Hp bars on damaged builds and a puff of debris when one is destroyed. Destruction itself is `damageBuild`. */
 export const createBuilds: SystemFactory = (ctx: GameCtx) => {
@@ -135,16 +157,17 @@ export const createBuilds: SystemFactory = (ctx: GameCtx) => {
     roughness: 1,
     flatShading: true,
   });
+  const sparkMaterial = new THREE.MeshBasicNodeMaterial({ color: "#ffd75e" });
   const debris: { mesh: THREE.Mesh; velocity: THREE.Vector3; age: number }[] =
     [];
+  /** Object last shown at each level, so tier nodes are only re-toggled when either changes. */
+  const shownLevels = new Map<string, { object: THREE.Object3D; level: number }>();
+  const pops = new Map<string, number>();
 
-  const offDestroyed = ctx.events.on("build:destroyed", ({ id }) => {
-    // The view keeps the object until its next sync, so the build's last position is still readable here.
-    const object = ctx.view.objectFor(id);
-    if (!object) return;
+  function burst(x: number, z: number, material: THREE.Material, y: number) {
     for (let i = 0; i < 10; i++) {
-      const mesh = new THREE.Mesh(debrisGeometry, debrisMaterial);
-      mesh.position.set(object.position.x, 0.4, object.position.z);
+      const mesh = new THREE.Mesh(debrisGeometry, material);
+      mesh.position.set(x, y, z);
       const angle = (i / 10) * Math.PI * 2;
       const speed = 2 + Math.random() * 1.5;
       debris.push({
@@ -158,11 +181,26 @@ export const createBuilds: SystemFactory = (ctx: GameCtx) => {
       });
       ctx.scene.add(mesh);
     }
+  }
+
+  const offDestroyed = ctx.events.on("build:destroyed", ({ id }) => {
+    // The view keeps the object until its next sync, so the build's last position is still readable here.
+    const object = ctx.view.objectFor(id);
+    if (object) burst(object.position.x, object.position.z, debrisMaterial, 0.4);
+  });
+  const offUpgraded = ctx.events.on("build:upgraded", ({ id }) => {
+    const build = ctx.state.builds[id];
+    if (!build) return;
+    const centre = buildCentre(build);
+    burst(centre.x, centre.z, sparkMaterial, 0.9);
+    pops.set(id, 0);
   });
 
   function clearDebris() {
     for (const d of debris) ctx.scene.remove(d.mesh);
     debris.length = 0;
+    pops.clear();
+    shownLevels.clear();
   }
   const offReplaced = ctx.events.on("state:replaced", clearDebris);
 
@@ -180,9 +218,30 @@ export const createBuilds: SystemFactory = (ctx: GameCtx) => {
         }
       }
 
+      for (const b of Object.values(ctx.state.builds)) {
+        const object = ctx.view.objectFor(b.id);
+        if (!object) continue;
+        const shown = shownLevels.get(b.id);
+        if (shown?.object !== object || shown.level !== b.level) {
+          showLevel(object, b.level);
+          shownLevels.set(b.id, { object, level: b.level });
+        }
+        const pop = pops.get(b.id);
+        if (pop === undefined) continue;
+        const t = pop + dt;
+        if (t >= UPGRADE_POP_SECONDS) {
+          object.scale.setScalar(1);
+          pops.delete(b.id);
+          continue;
+        }
+        pops.set(b.id, t);
+        object.scale.setScalar(1 + Math.sin((t / UPGRADE_POP_SECONDS) * Math.PI) * UPGRADE_POP_SCALE);
+      }
+      for (const id of shownLevels.keys()) if (!ctx.state.builds[id]) shownLevels.delete(id);
+
       if (ctx.state.scene === "overworld") {
         for (const b of Object.values(ctx.state.builds)) {
-          const max = BUILDS[b.type].hp;
+          const max = maxHp(b);
           if (b.hp >= max) continue;
           bars.show(
             b.id,
@@ -197,11 +256,13 @@ export const createBuilds: SystemFactory = (ctx: GameCtx) => {
     },
     dispose() {
       offDestroyed();
+      offUpgraded();
       offReplaced();
       clearDebris();
       bars.dispose();
       debrisGeometry.dispose();
       debrisMaterial.dispose();
+      sparkMaterial.dispose();
     },
   };
 };

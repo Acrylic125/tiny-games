@@ -1,16 +1,37 @@
 import * as THREE from "three/webgpu";
 import type { AssetName, Assets } from "../assets";
-import { cellToWorld, rotationYaw, type Axial } from "../hex";
+import { cellToWorld, key, plotCells, rotationYaw, type Axial } from "../hex";
 import type { GameState, ResourceType } from "../state";
-import { BIOME_COLOURS, buildPlotGeometry, createBoardMaterial } from "./board";
+import { buildPlotGeometry, createBoardMaterial } from "./board";
 
-const DEPLETED: Record<ResourceType, AssetName> = {
+/** Water has no model: the board draws it as part of the plot mesh. */
+const DEPLETED: Record<Exclude<ResourceType, "water">, AssetName> = {
   tree: "tree-stump",
   shrub: "shrub",
   "mine-entrance": "mine-entrance",
   "stone-ore": "ore-depleted",
   "copper-ore": "ore-depleted",
+  "iron-ore": "ore-depleted",
+  pine: "tree-stump",
+  boulder: "ore-depleted",
+  "clay-deposit": "ore-depleted",
+  "berry-bush": "berry-bush-picked",
+  crag: "crag",
+  reeds: "reeds",
+  pillar: "pillar",
+  chest: "chest",
+  "chest-open": "chest-open",
 };
+
+/** Global cell keys of water resources in a plot. Water is placed with the plot and never changes. */
+function waterCells(state: GameState, plot: Axial) {
+  const cells = new Set(plotCells(plot).map(key));
+  const water = new Set<string>();
+  for (const r of Object.values(state.resources)) {
+    if (r.type === "water" && r.scene === "overworld" && cells.has(key(r.cell))) water.add(key(r.cell));
+  }
+  return water;
+}
 
 /**
  * Mirrors `GameState` into the scene graph every frame, diffing by id: new entities get a mesh, missing ones
@@ -78,7 +99,7 @@ export function createWorldView(scene: THREE.Scene, assets: Assets) {
         for (const [k, plot] of Object.entries(state.plots)) {
           const id = `plot:${k}`;
           liveTiles.add(id);
-          syncTile(id, `${plot.biome}|${plot.claimed}`, () => buildPlotGeometry(plot.coord, BIOME_COLOURS[plot.biome], plot.claimed));
+          syncTile(id, `${plot.biome}|${plot.claimed}`, () => buildPlotGeometry(plot.coord, plot.biome, plot.claimed, waterCells(state, plot.coord)));
         }
         for (const b of Object.values(state.builds)) {
           const { x, z } = cellToWorld(b.anchor);
@@ -96,7 +117,7 @@ export function createWorldView(scene: THREE.Scene, assets: Assets) {
         } else {
           const id = `floor:${scene}`;
           liveTiles.add(id);
-          syncTile(id, "mine", () => buildPlotGeometry({ q: 0, r: 0 }, BIOME_COLOURS.mine, true));
+          syncTile(id, "mine", () => buildPlotGeometry({ q: 0, r: 0 }, "mine", true));
         }
         const mine = state.mines[scene];
         if (mine) {
@@ -106,7 +127,7 @@ export function createWorldView(scene: THREE.Scene, assets: Assets) {
       }
 
       for (const r of Object.values(state.resources)) {
-        if (r.scene !== scene) continue;
+        if (r.scene !== scene || r.type === "water") continue;
         // Resources are permanent: a depleted one swaps to its spent model until it regrows.
         syncCellEntity(r.id, r.cooldown > 0 ? DEPLETED[r.type] : r.type, r.cell);
         live.add(r.id);

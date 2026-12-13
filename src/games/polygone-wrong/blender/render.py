@@ -71,12 +71,26 @@ def frame(cam, meshes, direction, pad=1.1):
 # Blender (1, -1, 1) is three.js (1, 1, 1): the isometric view of an asset's front (+Z) and +X side.
 ISO = Vector((1, -1, 1.15))
 
+def level_one(meshes):
+    """Hides upgrade-tier nodes (economy.py convention: `lv-N` only at N, `lv-N-up` from N) so icons show level 1."""
+    import re
+
+    keep = []
+    for o in meshes:
+        m = re.search(r"(?:^|-)lv-(\d+)(-up)?(?:\.\d+)?$", o.name)
+        if m and not (int(m.group(1)) == 1 or (m.group(2) and int(m.group(1)) <= 1)):
+            o.hide_render = True
+            continue
+        keep.append(o)
+    return keep
+
+
 if mode == "icons":
     out_dir = args[2]
     os.makedirs(out_dir, exist_ok=True)
     for name in args[3:]:
         scene, cam = setup(128, 128)
-        meshes = load(name)
+        meshes = level_one(load(name))
         frame(cam, meshes, Vector((0.9, -1.3, 1.2)), pad=1.08)
         scene.render.filepath = os.path.join(out_dir, f"{name}.png")
         bpy.ops.render.render(write_still=True)

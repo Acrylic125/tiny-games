@@ -39,8 +39,11 @@ function nearest(from: Axial, cells: readonly Axial[]) {
   return Math.min(...cells.map((c) => distance(from, c)));
 }
 
-/** Highest-scoring build or player from `from`, or null when there is nothing to attack. */
-export function chooseTarget(state: GameState, from: Axial) {
+/**
+ * Highest-scoring build or player from `from`, or null when there is nothing to attack. `playerBias` scales the
+ * player's priority (`ENEMIES.playerBias`; 0 never picks the player).
+ */
+export function chooseTarget(state: GameState, from: Axial, playerBias = 1) {
   let best: string | null = null;
   let bestScore = 0;
   for (const b of Object.values(state.builds)) {
@@ -51,7 +54,9 @@ export function chooseTarget(state: GameState, from: Axial) {
     }
   }
   const playerCells = targetCells(state, "player");
-  if (playerCells && targetScore(PLAYER.priority, nearest(from, playerCells)) > bestScore) best = "player";
+  if (playerBias > 0 && playerCells && targetScore(PLAYER.priority * playerBias, nearest(from, playerCells)) > bestScore) {
+    best = "player";
+  }
   return best;
 }
 
@@ -60,8 +65,18 @@ export function chooseTarget(state: GameState, from: Axial) {
  * Cheapest route from `from` into any of `goals`. With `canBreak` false, builds are walls (Dwellers can't
  * hurt anything). Returns the cells from `from` to the reached goal, plus the first non-goal build on the
  * way, which is what the enemy has to break first; null when no route exists.
+ * `options.breakCost` overrides BREAK_COST (Brutes smash rather than detour); `options.tunnel` passes under
+ * builds at no extra cost and never reports a blocker (Burrowers).
  */
-export function findPath(state: GameState, grid: ReturnType<typeof walkMap>, from: Axial, goals: readonly Axial[], canBreak: boolean) {
+export function findPath(
+  state: GameState,
+  grid: ReturnType<typeof walkMap>,
+  from: Axial,
+  goals: readonly Axial[],
+  canBreak: boolean,
+  options: { breakCost?: number; tunnel?: boolean } = {},
+) {
+  const breakCost = options.breakCost ?? BREAK_COST;
   const goalKeys = new Set(goals.map(key));
   const start = key(from);
   const g = new Map<string, number>([[start, 0]]);
@@ -97,7 +112,7 @@ export function findPath(state: GameState, grid: ReturnType<typeof walkMap>, fro
           const occupant = grid.occupied.get(nk);
           if (occupant) {
             if (!canBreak || !state.builds[occupant]) continue;
-            step += BREAK_COST;
+            if (!options.tunnel) step += breakCost;
           } else if (!grid.cellFree(n)) {
             continue;
           }
@@ -116,6 +131,7 @@ export function findPath(state: GameState, grid: ReturnType<typeof walkMap>, fro
   const path = [reached];
   for (let c = came.get(key(reached)); c; c = came.get(key(c))) path.unshift(c);
   let blocker: string | null = null;
+  if (options.tunnel) return { path, blocker };
   for (const c of path.slice(1)) {
     const occupant = grid.occupied.get(key(c));
     if (occupant && !goalKeys.has(key(c)) && state.builds[occupant]) {

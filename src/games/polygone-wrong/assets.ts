@@ -34,6 +34,33 @@ export const ASSET_NAMES = [
   "wood",
   "stone",
   "copper",
+  // Upgrades & economy (docs/decisions/polygone-wrong.md, "Upgrades & economy").
+  "spikes",
+  "ballista",
+  "workbench",
+  // Terrain expansion (docs/decisions/polygone-wrong.md, "Terrain & biomes").
+  "iron-ore",
+  "pine",
+  "boulder",
+  "clay-deposit",
+  "berry-bush",
+  "berry-bush-picked",
+  "crag",
+  "reeds",
+  "pillar",
+  "chest",
+  "chest-open",
+  "berries",
+  "clay",
+  "iron",
+  // Night threats (docs/decisions/polygone-wrong.md, "Night threats").
+  "bat",
+  "brute",
+  "bomber",
+  "spitter",
+  "burrower",
+  "shaman",
+  "ogre",
 ] as const;
 
 export type AssetName = (typeof ASSET_NAMES)[number];
@@ -58,6 +85,12 @@ const PALETTE = {
   wolf: "#9a9aa6",
   dweller: "#9a6bd1",
   eye: "#2a2a2a",
+  berry: "#d9435e",
+  snow: "#f4f8ff",
+  clay: "#c98a64",
+  iron: "#8e97b0",
+  reed: "#8fae4a",
+  gold: "#ffd75e",
 };
 
 type Colour = keyof typeof PALETTE;
@@ -186,6 +219,14 @@ function placeholders() {
         eye(-0.08, 0.66, 0.72),
         eye(0.08, 0.66, 0.72),
       ),
+    // Night threats: blobs in each enemy's colour until their GLBs build.
+    bat: () => group(mesh(new THREE.SphereGeometry(0.18, 8, 6), "cave", 0, 0.9, 0), mesh(new THREE.BoxGeometry(0.8, 0.04, 0.25), "cave", 0, 0.92, 0)),
+    brute: () => group(mesh(new THREE.BoxGeometry(0.7, 0.8, 0.5), "darkStone", 0, 0.5, 0), mesh(new THREE.SphereGeometry(0.2, 8, 6), "goblin", 0, 1.0, 0.1)),
+    bomber: () => group(mesh(new THREE.SphereGeometry(0.3, 10, 8), "cave", 0, 0.35, 0), mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.2, 6), "carrot", 0, 0.72, 0)),
+    spitter: () => group(mesh(new THREE.CapsuleGeometry(0.2, 0.3, 4, 8), "dryLeaf", 0, 0.4, 0), mesh(new THREE.ConeGeometry(0.1, 0.3, 6), "darkLeaf", 0, 0.75, 0.15)),
+    burrower: () => group(mesh(new THREE.SphereGeometry(0.34, 10, 8), "soil", 0, 0.25, 0), mesh(new THREE.ConeGeometry(0.12, 0.3, 6), "stone", 0, 0.3, 0.38)),
+    shaman: () => group(mesh(new THREE.ConeGeometry(0.3, 0.8, 6), "dweller", 0, 0.4, 0), mesh(new THREE.SphereGeometry(0.17, 8, 6), "goblin", 0, 0.9, 0)),
+    ogre: () => group(mesh(new THREE.BoxGeometry(1.1, 1.3, 0.8), "goblin", 0, 0.8, 0), mesh(new THREE.SphereGeometry(0.35, 10, 8), "goblin", 0, 1.65, 0.1)),
     dweller: () =>
       group(
         mesh(new THREE.SphereGeometry(0.32, 10, 8), "dweller", 0, 0.34, 0),
@@ -208,8 +249,71 @@ function placeholders() {
     axe: () => mesh(new THREE.BoxGeometry(0.1, 0.6, 0.1), "wood", 0, 0.05, 0),
     pickaxe: () => mesh(new THREE.BoxGeometry(0.1, 0.6, 0.1), "darkWood", 0, 0.05, 0),
     wood: () => mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.5, 6), "wood", 0, 0.12, 0),
+    // Upgrades & economy. `stakes` / `head` are animated by traps.ts / turret.ts.
+    spikes: () => {
+      const stakes = group(
+        ...[0, 1, 2, 3, 4, 5].map((k) =>
+          mesh(new THREE.ConeGeometry(0.1, 0.55, 5), "wood", Math.cos((k * Math.PI) / 3) * 0.45, 0.35, Math.sin((k * Math.PI) / 3) * 0.45),
+        ),
+      );
+      stakes.name = "stakes";
+      return group(mesh(new THREE.CylinderGeometry(0.8, 0.85, 0.12, 6), "soil", 0, 0.06, 0), stakes);
+    },
+    ballista: () => {
+      const head = group(
+        mesh(new THREE.BoxGeometry(0.2, 0.15, 1.1), "wood", 0, 0.85, 0.1),
+        mesh(new THREE.BoxGeometry(1.2, 0.1, 0.12), "darkWood", 0, 0.88, 0.45),
+      );
+      head.name = "head";
+      return group(mesh(new THREE.CylinderGeometry(0.6, 0.7, 0.5, 6), "darkWood", 0, 0.25, 0), head);
+    },
+    workbench: () =>
+      group(
+        mesh(new THREE.BoxGeometry(1.2, 0.12, 0.7), "wood", 0, 0.62, 0),
+        mesh(new THREE.BoxGeometry(1.0, 0.56, 0.5), "darkWood", 0, 0.28, 0),
+        mesh(new THREE.BoxGeometry(0.3, 0.2, 0.2), "darkStone", 0.3, 0.78, 0),
+      ),
     stone: () => mesh(new THREE.DodecahedronGeometry(0.18), "stone", 0, 0.15, 0),
     copper: () => mesh(new THREE.OctahedronGeometry(0.16), "copper", 0, 0.16, 0),
+    "iron-ore": () =>
+      group(mesh(new THREE.IcosahedronGeometry(0.5), "darkStone", 0, 0.28, 0), mesh(new THREE.BoxGeometry(0.25, 0.25, 0.25), "iron", 0.2, 0.55, 0.1)),
+    pine: () =>
+      group(
+        mesh(new THREE.CylinderGeometry(0.1, 0.14, 0.5, 6), "wood", 0, 0.25, 0),
+        mesh(new THREE.ConeGeometry(0.6, 0.9, 7), "darkLeaf", 0, 0.85, 0),
+        mesh(new THREE.ConeGeometry(0.42, 0.7, 7), "darkLeaf", 0, 1.35, 0),
+        mesh(new THREE.ConeGeometry(0.18, 0.3, 7), "snow", 0, 1.68, 0),
+      ),
+    boulder: () => {
+      const b = mesh(new THREE.DodecahedronGeometry(0.6), "stone", 0, 0.35, 0);
+      b.scale.y = 0.75;
+      return group(b, mesh(new THREE.DodecahedronGeometry(0.3), "darkStone", 0.45, 0.15, 0.2));
+    },
+    "clay-deposit": () => {
+      const c = mesh(new THREE.DodecahedronGeometry(0.5), "clay", 0, 0.12, 0);
+      c.scale.y = 0.4;
+      return c;
+    },
+    "berry-bush": () =>
+      group(mesh(new THREE.IcosahedronGeometry(0.5), "leaf", 0, 0.42, 0), mesh(new THREE.SphereGeometry(0.08, 6, 4), "berry", 0.3, 0.6, 0.3), mesh(new THREE.SphereGeometry(0.08, 6, 4), "berry", -0.25, 0.5, 0.35)),
+    "berry-bush-picked": () => mesh(new THREE.IcosahedronGeometry(0.5), "leaf", 0, 0.42, 0),
+    crag: () => {
+      const c = mesh(new THREE.DodecahedronGeometry(0.6), "darkStone", 0, 0.8, 0);
+      c.scale.set(0.9, 1.6, 0.9);
+      return c;
+    },
+    reeds: () =>
+      group(
+        mesh(new THREE.ConeGeometry(0.05, 0.9, 4), "reed", 0, 0.45, 0),
+        mesh(new THREE.ConeGeometry(0.05, 0.7, 4), "reed", 0.15, 0.35, 0.1),
+        mesh(new THREE.ConeGeometry(0.05, 0.8, 4), "reed", -0.12, 0.4, -0.1),
+      ),
+    pillar: () => mesh(new THREE.CylinderGeometry(0.3, 0.35, 1.1, 8), "cream", 0, 0.55, 0),
+    chest: () => group(mesh(new THREE.BoxGeometry(0.7, 0.45, 0.5), "wood", 0, 0.23, 0), mesh(new THREE.BoxGeometry(0.72, 0.12, 0.52), "gold", 0, 0.5, 0)),
+    "chest-open": () => mesh(new THREE.BoxGeometry(0.7, 0.45, 0.5), "darkWood", 0, 0.23, 0),
+    berries: () => mesh(new THREE.SphereGeometry(0.12, 8, 6), "berry", 0, 0.12, 0),
+    clay: () => mesh(new THREE.BoxGeometry(0.3, 0.15, 0.2), "clay", 0, 0.08, 0),
+    iron: () => mesh(new THREE.BoxGeometry(0.35, 0.12, 0.18), "iron", 0, 0.06, 0),
   };
 
   const prototypes = new Map<AssetName, THREE.Object3D>();

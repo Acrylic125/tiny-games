@@ -57,6 +57,7 @@ export const createPlayer: SystemFactory = (ctx) => {
   let progress: number | null = null;
   let limbs: Limbs | null = null;
   let wobbling: THREE.Object3D | null = null;
+  let struck = false;
   let lastHealth = ctx.state.player.health;
   /** Enemies lower health directly; walking hungry is the only other source, so a drop elsewhere is an enemy. */
   let lastHurt = "attacked";
@@ -174,7 +175,7 @@ export const createPlayer: SystemFactory = (ctx) => {
     }
     // F doubles as "use": with nothing in reach it eats the selected food, so one key covers both.
     const selected = player.hotbar[player.selected];
-    if (!target && pressed && selected && ITEMS[selected].food > 0) eat(player);
+    if (!target && pressed && selected && ITEMS[selected].food > 0) eat(player, selected);
     if (target?.enabled && target.hold && held && !holdSpent && !wantsToMove) {
       holding = target;
       progress = target.hold(dt);
@@ -189,6 +190,10 @@ export const createPlayer: SystemFactory = (ctx) => {
         // A knock on every swing of the arm (see animate), so the target feels hit rather than vibrating.
         obj.rotation.z = Math.max(0, Math.sin(time * 9 - 1.2)) ** 6 * 0.06;
       }
+      // One `player:swing` per strike (the knock's peak) for sounds and chips; feedback.ts can't see holds.
+      const striking = Math.sin(time * 9 - 1.2) > 0.97;
+      if (striking && !struck && holding) ctx.events.emit("player:swing", { id: target.id });
+      struck = striking;
     }
 
     prompt.update(target, progress);

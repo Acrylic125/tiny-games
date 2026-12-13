@@ -554,6 +554,23 @@ def axe():
     part(p, "axe", shade=False)
 
 
+# Terrain & biomes models live in terrain.py.
+import terrain  # noqa: E402
+
+BUILDERS.update(terrain.BUILDERS)
+
+# Upgrades & economy: tier nodes on existing builds plus new builds, in economy.py.
+import economy  # noqa: E402
+
+BUILDERS.update(economy.builders(dict(BUILDERS)))
+
+
+# Night threats: new enemies, in night.py.
+import night  # noqa: E402
+
+BUILDERS.update(night.BUILDERS)
+
+
 def main():
     args = sys.argv[sys.argv.index("--") + 1 :]
     out_dir = args[0]

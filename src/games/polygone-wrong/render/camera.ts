@@ -16,6 +16,9 @@ export function createCameraRig(width: number, height: number) {
   );
   const focus = new THREE.Vector3();
   const current = new THREE.Vector3();
+  /** Added on top of the smoothed centre each frame (screen shake, juice.ts); never eased or accumulated. */
+  const shake = new THREE.Vector3();
+  const look = new THREE.Vector3();
   let aspect = width / height;
   let zoom = 1;
 
@@ -29,8 +32,9 @@ export function createCameraRig(width: number, height: number) {
   }
 
   function place() {
-    camera.position.copy(current).add(offset);
-    camera.lookAt(current);
+    look.copy(current).add(shake);
+    camera.position.copy(look).add(offset);
+    camera.lookAt(look);
   }
 
   project();
@@ -42,6 +46,7 @@ export function createCameraRig(width: number, height: number) {
     focus,
     /** The smoothed point the camera is actually centred on this frame (shadows follow this). */
     centre: current,
+    shake,
     get zoom() {
       return zoom;
     },

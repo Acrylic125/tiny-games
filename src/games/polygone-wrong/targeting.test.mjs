@@ -3,9 +3,9 @@ import test from "node:test";
 import "./resolve-ts.mjs";
 
 const { BREAK_COST, chooseTarget, findPath, targetScore } = await import("./targeting.ts");
-const { SPAWN, spawnPlots, spawnWave, waveIndex, waveSize } = await import("./spawning.ts");
+const { SPAWN, lastWave, planWave, spawnPlan, spawnPlots, spawnWave, waveBudget, waveIndex } = await import("./spawning.ts");
 const { createWorld } = await import("./worldgen.ts");
-const { BIOMES, buildCells } = await import("./state.ts");
+const { BIOMES, ENEMIES, buildCells } = await import("./state.ts");
 const { cellToPlot, cellToWorld, distance, key, neighbours, plotCentreCell, worldToCell } = await import("./hex.ts");
 const { walkMap } = await import("./walkable.ts");
 
@@ -114,44 +114,66 @@ test("spawn ring is the unclaimed neighbours of claimed plots", () => {
   }
 });
 
-test("waves ramp with the day and start after the first-wave delay", () => {
+test("waves ramp with the night and across it, and stop before dawn", () => {
   assert.equal(waveIndex(0), -1);
   assert.equal(waveIndex(SPAWN.firstWave), 0);
   assert.equal(waveIndex(SPAWN.firstWave + SPAWN.waveInterval), 1);
-  assert.ok(waveSize(3) > waveSize(1));
-  assert.equal(waveSize(99), SPAWN.maxPerWave);
+  assert.equal(waveIndex(10_000), lastWave());
+  assert.ok(waveBudget(3, 0) > waveBudget(1, 0));
+  assert.ok(waveBudget(3, lastWave()) > waveBudget(3, 0));
+  assert.ok(waveBudget(99, 0) <= SPAWN.budget.max * SPAWN.ramp.first + 1e-9);
 });
 
-test("spawnWave places biome-appropriate enemies on free ring cells", () => {
+test("spawnWave places biome- and night-appropriate enemies on free ring cells", () => {
   for (const seed of [1, 2, 3, 4, 5]) {
-    const state = createWorld(seed);
-    const ids = spawnWave(state, 5);
-    assert.equal(ids.length, 5);
-    const occupied = walkMap(state, "overworld").occupied;
-    const cells = new Set();
-    for (const id of ids) {
-      const e = state.enemies[id];
-      const cell = worldToCell(e.pos.x, e.pos.z);
-      const plot = state.plots[key(cellToPlot(cell).plot)];
-      assert.equal(plot.claimed, false);
-      assert.ok(BIOMES[plot.biome].spawns.includes(e.type));
-      assert.ok(!occupied.has(key(cell)));
-      assert.ok(!cells.has(key(cell)));
-      cells.add(key(cell));
+    for (const day of [1, 4, 8]) {
+      const state = createWorld(seed);
+      state.time.day = day;
+      const ids = spawnWave(state, lastWave());
+      assert.ok(ids.length >= 1);
+      const occupied = walkMap(state, "overworld").occupied;
+      const cells = new Set();
+      for (const id of ids) {
+        const e = state.enemies[id];
+        const cell = worldToCell(e.pos.x, e.pos.z);
+        const plot = state.plots[key(cellToPlot(cell).plot)];
+        assert.equal(plot.claimed, false);
+        assert.ok(BIOMES[plot.biome].spawns.includes(e.type));
+        assert.ok(ENEMIES[e.type].fromNight <= day);
+        assert.ok(!occupied.has(key(cell)));
+        assert.ok(!cells.has(key(cell)));
+        cells.add(key(cell));
+      }
     }
   }
 });
 
-test("standing on unclaimed land adds a spawn near the player", () => {
+test("a wave comes from one front early, two later; the boss joins on boss nights", () => {
+  const state = createWorld(4);
+  assert.equal(planWave(state, 1, 0).fronts.length, 1);
+  assert.equal(planWave(state, SPAWN.twoFrontsFrom, 0).fronts.length, 2);
+  const boss = planWave(state, SPAWN.boss.every, SPAWN.boss.wave);
+  assert.equal(boss.spawns.filter((s) => ENEMIES[s.type].boss).length, 1);
+  assert.equal(planWave(state, SPAWN.boss.every, SPAWN.boss.wave + 1).spawns.filter((s) => ENEMIES[s.type].boss).length, 0);
+  assert.equal(planWave(state, SPAWN.boss.every + 1, SPAWN.boss.wave).spawns.filter((s) => ENEMIES[s.type].boss).length, 0);
+  // Every planned spawn sits on one of its fronts.
+  const fronts = new Set(boss.fronts.map(key));
+  for (const s of boss.spawns) assert.ok(fronts.has(key(cellToPlot(s.cell).plot)));
+});
+
+test("standing on unclaimed land adds a hunter near the player", () => {
   const state = createWorld(11);
   const ring = spawnPlots(state);
   state.player.pos = cellToWorld(plotCentreCell(ring[0].coord));
-  const ids = spawnWave(state, 0);
+  const plan = planWave(state, 1, 0);
+  assert.notEqual(plan.nearPlayer, null);
+  assert.ok(ENEMIES[plan.nearPlayer].playerBias > 0);
+  const ids = spawnPlan(state, { ...plan, spawns: [] });
   assert.equal(ids.length, 1);
   const e = state.enemies[ids[0]];
   const d = distance(worldToCell(e.pos.x, e.pos.z), plotCentreCell(ring[0].coord));
   assert.ok(d >= SPAWN.nearPlayer.min && d <= SPAWN.nearPlayer.max);
 
   state.player.scene = "mine-1";
-  assert.equal(spawnWave(state, 0).length, 0);
+  assert.equal(planWave(state, 1, 0).nearPlayer, null);
 });

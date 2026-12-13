@@ -14,6 +14,8 @@ import {
   type Axial,
   type Rotation,
 } from "./hex";
+import { showLevel } from "./builds";
+import { iconUrl } from "./hud/layout";
 import { canAfford, count, pay } from "./inventory";
 import {
   BUILDS,
@@ -26,14 +28,36 @@ import {
   type GameState,
   type ItemId,
 } from "./state";
+import { lockedUntil, missingItems } from "./upgrades";
 
 /** Builds the player can place, in menu order. The house is never buildable. */
 export const BUILDABLE = [
-  "turret",
   "wall",
+  "spikes",
+  "turret",
+  "ballista",
   "carrot-farm",
+  "workbench",
 ] as const satisfies readonly BuildType[];
 export type BuildableType = (typeof BUILDABLE)[number];
+
+/** Build menu sections. Every buildable appears in exactly one; menu order (and hotkeys 1–6) follow BUILDABLE. */
+export const BUILD_TABS = [
+  { name: "Defence", types: ["wall", "spikes", "turret", "ballista"] },
+  { name: "Base", types: ["carrot-farm", "workbench"] },
+] as const satisfies readonly { name: string; types: readonly BuildableType[] }[];
+
+const BLURB: Record<BuildableType, string> = {
+  wall: "Blocks the way. Monsters stop to break it.",
+  spikes: "Hurts every monster next to it. Stack them.",
+  turret: "Shoots the nearest monster. Load stone.",
+  ballista: "Long range, heavy bolts. Load wood.",
+  "carrot-farm": "Grows carrots by day.",
+  workbench: "Craft better axes and pickaxes.",
+};
+
+/** Single-cell non-attack builds can be painted: hold the mouse and drag to lay a line. */
+const PAINTABLE: ReadonlySet<BuildableType> = new Set(["wall", "spikes"]);
 
 /**
  * Whether `type` may go at `anchor`/`rotation`, ignoring cost. `problem` is a short player-facing reason or
@@ -50,6 +74,8 @@ export function checkPlacement(
   const invalid = (problem: string) => ({ problem, claims: [] as string[] });
 
   if (state.scene !== "overworld") return invalid("Can't build here");
+  const locked = lockedUntil(state, type);
+  if (locked !== null) return invalid(`Needs house level ${locked}`);
   for (const c of cells) {
     const plotCoord = cellToPlot(c).plot;
     const plot = state.plots[key(plotCoord)];
@@ -108,6 +134,7 @@ export function placeBuild(
     ammo: 0,
     stored: 0,
     timer: 0,
+    level: 1,
   };
   events.emit("build:placed", { id });
   return id;
@@ -187,11 +214,6 @@ function borderGeometry(cells: Set<string>) {
 
 const GHOST_VALID = "#7bf08a";
 const GHOST_INVALID = "#ff6b5e";
-const ICONS: Partial<Record<ItemId, string>> = {
-  stone: "/games/polygone-wrong/icons/stone.png",
-  copper: "/games/polygone-wrong/icons/copper.png",
-  carrot: "/games/polygone-wrong/icons/carrot.png",
-};
 
 /**
  * Build mode: `Q` (or the Build button) opens a menu of buildables; picking one shows a tinted ghost snapped
@@ -215,46 +237,77 @@ export const createPlacement: SystemFactory = (ctx) => {
   const buildButton = document.createElement("button");
   buildButton.type = "button";
   buildButton.className =
-    "pointer-events-auto absolute right-4 top-1/2 -translate-y-1/2 rounded-2xl border-2 border-[#6e4526] bg-[#f6e7c8] px-4 py-2 text-sm font-black shadow-[0_4px_0_#6e4526] active:translate-y-[calc(-50%+3px)] active:shadow-none";
+    "pointer-events-auto shrink-0 rounded-2xl border-2 border-[#6e4526] bg-[#f6e7c8] px-4 py-2 text-sm font-black shadow-[0_4px_0_#6e4526] active:translate-y-[3px] active:shadow-none";
   buildButton.textContent = ctx.touch ? "🔨 Build" : "🔨 Build (Q)";
-  root.appendChild(buildButton);
 
+  // The menu opens beside the button, centred on it: above it, a longer menu ran off the top of the screen.
+  const dock = document.createElement("div");
+  dock.className =
+    "absolute right-4 top-1/2 flex -translate-y-1/2 items-center gap-3";
+  root.appendChild(dock);
+  // A palette of icon tiles that stays open while a build is selected, so switching between walls, spikes and
+  // turrets is one click or key (1–6) instead of close → reopen → pick.
   const menu = document.createElement("div");
   menu.className =
-    "pointer-events-auto absolute right-4 top-1/2 hidden w-56 -translate-y-[calc(100%+1.75rem)] flex-col gap-2 rounded-2xl border-2 border-[#6e4526] bg-[#f6e7c8]/95 p-2 shadow-lg";
-  root.appendChild(menu);
+    "pointer-events-auto hidden w-[calc(var(--spacing)*60)] flex-col gap-1.5 rounded-2xl border-2 border-[#e7cfa4] bg-[#fff8e9]/95 p-2 text-[#5b3a1e] shadow-[0_4px_0_#d9b98a,0_8px_18px_rgba(70,45,20,0.18)]";
+  dock.append(menu, buildButton);
   const options = new Map<BuildableType, HTMLButtonElement>();
-  for (const type of BUILDABLE) {
-    const option = document.createElement("button");
-    option.type = "button";
-    option.className =
-      "flex items-center justify-between gap-2 rounded-xl border-2 border-transparent bg-white/60 px-3 py-2 text-left text-sm font-bold hover:border-[#a8703f] disabled:opacity-45";
-    const name = document.createElement("span");
-    name.textContent = BUILDS[type].name;
-    const cost = document.createElement("span");
-    cost.className = "flex items-center gap-1 text-xs";
-    for (const [item, n] of Object.entries(BUILDS[type].cost)) {
-      const part = document.createElement("span");
-      part.className = "flex items-center gap-0.5";
-      part.title = ITEMS[item as ItemId].name;
-      const icon = ICONS[item as ItemId];
-      if (icon) {
-        const img = document.createElement("img");
-        img.src = icon;
-        img.alt = "";
-        img.className = "h-4 w-4";
-        part.append(img);
+  const lockLabels = new Map<BuildableType, HTMLSpanElement>();
+  const costParts = new Map<BuildableType, [ItemId, number, HTMLSpanElement][]>();
+  for (const section of BUILD_TABS) {
+    const heading = document.createElement("div");
+    heading.className = "px-1 text-[0.65rem] font-black uppercase tracking-wider opacity-50";
+    heading.textContent = section.name;
+    const grid = document.createElement("div");
+    grid.className = "grid grid-cols-2 gap-1.5";
+    menu.append(heading, grid);
+    for (const type of section.types) {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.className =
+        "relative flex flex-col items-center gap-0.5 rounded-xl border-2 border-[#ecdcbc] bg-white/70 px-1 pb-1.5 pt-1 text-xs font-extrabold shadow-[0_2px_0_#e2cda5] hover:border-[#a8703f] disabled:opacity-45";
+      const key = document.createElement("span");
+      key.className =
+        "absolute left-1 top-1 grid h-4 w-4 place-items-center rounded bg-[#f3e2c2] text-[0.6rem] font-black";
+      key.textContent = `${BUILDABLE.indexOf(type) + 1}`;
+      if (ctx.touch) key.classList.add("hidden");
+      const img = document.createElement("img");
+      img.src = `/games/polygone-wrong/icons/builds/${type}.png`;
+      img.alt = "";
+      img.className = "h-12 w-12 drop-shadow-[0_2px_0_rgba(90,60,30,0.2)]";
+      const name = document.createElement("span");
+      name.textContent = BUILDS[type].name;
+      const cost = document.createElement("span");
+      cost.className = "flex items-center gap-1.5 tabular-nums";
+      const parts: [ItemId, number, HTMLSpanElement][] = [];
+      for (const [item, n] of Object.entries(BUILDS[type].cost)) {
+        const part = document.createElement("span");
+        part.className = "flex items-center gap-0.5";
+        part.title = ITEMS[item as ItemId].name;
+        const icon = document.createElement("img");
+        icon.src = iconUrl(item as ItemId);
+        icon.alt = "";
+        icon.className = "h-4 w-4";
+        part.append(icon, `${n}`);
+        cost.appendChild(part);
+        parts.push([item as ItemId, n, part]);
       }
-      part.append(`${n}`);
-      cost.appendChild(part);
+      const lock = document.createElement("span");
+      lock.className = "hidden text-[0.65rem] font-black";
+      option.append(key, img, name, cost, lock);
+      option.addEventListener("click", () => select(type));
+      option.addEventListener("pointerenter", () => (hovered = type));
+      option.addEventListener("pointerleave", () => (hovered = null));
+      grid.appendChild(option);
+      options.set(type, option);
+      lockLabels.set(type, lock);
+      costParts.set(type, parts);
     }
-    option.append(name, cost);
-    option.addEventListener("click", () => {
-      select(type);
-    });
-    menu.appendChild(option);
-    options.set(type, option);
   }
+  const blurb = document.createElement("p");
+  blurb.className = "min-h-8 px-1 text-[0.7rem] font-bold leading-tight opacity-70";
+  menu.appendChild(blurb);
+  let hovered: BuildableType | null = null;
 
   const hint = document.createElement("div");
   hint.className =
@@ -340,12 +393,15 @@ export const createPlacement: SystemFactory = (ctx) => {
 
   function select(type: BuildableType) {
     if (!canAfford(ctx.state.player, BUILDS[type].cost)) return;
+    if (lockedUntil(ctx.state, type) !== null) return;
+    const keepAnchor = selected !== null && anchor !== null;
     selected = type;
     rotation = 0;
-    anchor = defaultAnchor();
+    if (!keepAnchor) anchor = defaultAnchor();
     setMode(false);
     if (ghostModel) ghost.remove(ghostModel);
     ghostModel = ctx.assets.create(type);
+    showLevel(ghostModel, 1);
     ghostModel.traverse((o) => {
       if (o instanceof THREE.Mesh) {
         o.material = ghostMaterial;
@@ -369,6 +425,7 @@ export const createPlacement: SystemFactory = (ctx) => {
   function close() {
     selected = null;
     pointerDown = null;
+    painting = null;
     if (ghostModel) ghost.remove(ghostModel);
     ghostModel = null;
     setMode(false);
@@ -379,11 +436,12 @@ export const createPlacement: SystemFactory = (ctx) => {
   }
 
   function confirm() {
-    if (!selected || !anchor) return;
+    if (!selected || !anchor) return false;
     const id = placeBuild(ctx.state, ctx.events, selected, anchor, rotation);
-    if (!id) return;
+    if (!id) return false;
     // Stay in build mode for rows of walls, as long as the next one is affordable.
     if (!canAfford(ctx.state.player, BUILDS[selected].cost)) close();
+    return true;
   }
 
   /** Two cells in front of the player: a sensible spot when there's no pointer to follow. */
@@ -411,15 +469,33 @@ export const createPlacement: SystemFactory = (ctx) => {
     return worldToCell(hit.x, hit.z);
   }
 
+  /** Mouse paint stroke: the last cell tried, so a held drag places once per new cell. */
+  let painting: string | null = null;
   const onPointerMove = (e: PointerEvent) => {
     if (!selected || e.pointerType !== "mouse") return;
     anchor = cellAt(e.clientX, e.clientY) ?? anchor;
+    if (painting === null || !anchor) return;
+    const k = `${anchor.q},${anchor.r}`;
+    if (k === painting) return;
+    painting = k;
+    confirm();
   };
   const onPointerDown = (e: PointerEvent) => {
     if (!selected || e.button !== 0) return;
     pointerDown = { x: e.clientX, y: e.clientY };
+    if (e.pointerType === "mouse" && PAINTABLE.has(selected)) {
+      anchor = cellAt(e.clientX, e.clientY) ?? anchor;
+      if (!anchor) return;
+      painting = `${anchor.q},${anchor.r}`;
+      confirm();
+    }
   };
   const onPointerUp = (e: PointerEvent) => {
+    if (painting !== null) {
+      painting = null;
+      pointerDown = null;
+      return;
+    }
     if (!selected || !pointerDown) return;
     const moved = Math.hypot(
       e.clientX - pointerDown.x,
@@ -459,6 +535,16 @@ export const createPlacement: SystemFactory = (ctx) => {
       close();
     }
   };
+  // Capture phase, ahead of the hotbar's 1–5: while building, digits pick builds instead of hotbar slots.
+  const onDigit = (e: KeyboardEvent) => {
+    if (!(selected || menuOpen)) return;
+    const match = /^Digit([1-9])$/.exec(e.code);
+    const type = match ? BUILDABLE[Number(match[1]) - 1] : undefined;
+    if (!type) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    select(type);
+  };
   buildButton.addEventListener("click", () => {
     if (selected) {
       close();
@@ -471,6 +557,7 @@ export const createPlacement: SystemFactory = (ctx) => {
   ctx.canvas.addEventListener("pointerup", onPointerUp);
   ctx.canvas.addEventListener("contextmenu", onContextMenu);
   window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("keydown", onDigit, true);
   const offReplaced = ctx.events.on("state:replaced", () => {
     borderSignature = "";
     close();
@@ -497,11 +584,33 @@ export const createPlacement: SystemFactory = (ctx) => {
           : ctx.touch
             ? "🔨 Build"
             : "🔨 Build (Q)";
-      menu.classList.toggle("hidden", !menuOpen);
-      menu.classList.toggle("flex", menuOpen);
-      if (menuOpen) {
-        for (const [type, option] of options)
-          option.disabled = !canAfford(state.player, BUILDS[type].cost);
+      const palette = menuOpen || selected !== null;
+      menu.classList.toggle("hidden", !palette);
+      menu.classList.toggle("flex", palette);
+      if (palette) {
+        for (const [type, option] of options) {
+          const locked = lockedUntil(state, type);
+          option.disabled =
+            locked !== null || !canAfford(state.player, BUILDS[type].cost);
+          const on = type === selected;
+          // Swap rather than stack the bg classes: two Tailwind bg utilities on one element resolve by CSS order.
+          option.classList.toggle("ring-3", on);
+          option.classList.toggle("ring-[#5fb357]", on);
+          option.classList.toggle("bg-[#eaf7dc]", on);
+          option.classList.toggle("bg-white/70", !on);
+          const label = lockLabels.get(type);
+          if (label) {
+            const text = locked === null ? "" : `🔒 House Lv ${locked}`;
+            if (label.textContent !== text) label.textContent = text;
+            label.classList.toggle("hidden", locked === null);
+          }
+          for (const [item, n, part] of costParts.get(type) ?? []) {
+            part.classList.toggle("text-[#d2453b]", count(state.player, item) < n);
+          }
+        }
+        const focus = hovered ?? selected;
+        const text = focus ? BLURB[focus] : "Pick something to build.";
+        if (blurb.textContent !== text) blurb.textContent = text;
       }
 
       // Territory borders only change when plots are claimed or generated.
@@ -521,7 +630,7 @@ export const createPlacement: SystemFactory = (ctx) => {
       touchBar.classList.toggle("hidden", !(ctx.touch && selected));
       touchBar.classList.toggle("flex", ctx.touch && selected !== null);
       if (!selected || !anchor) {
-        setHint(menuOpen ? "Pick something to build" : "");
+        setHint("");
         return;
       }
 
@@ -547,15 +656,14 @@ export const createPlacement: SystemFactory = (ctx) => {
 
       let text = problem ?? "";
       if (!affordable) {
-        const missing = Object.entries(BUILDS[selected].cost)
-          .filter(([item, n]) => count(state.player, item as ItemId) < n)
-          .map(([item]) => ITEMS[item as ItemId].name);
-        text = `Need more ${missing.join(", ")}`;
+        text = `Need more ${missingItems(state.player, BUILDS[selected].cost)}`;
       }
       if (!text)
         text = ctx.touch
           ? "Tap to move · ✓ to build"
-          : "Click to build · R rotate · Esc cancel";
+          : PAINTABLE.has(selected)
+            ? "Click or drag to build · 1–6 switch · Esc done"
+            : "Click to build · R rotate · 1–6 switch · Esc done";
       setHint(text);
     },
     dispose() {
@@ -564,6 +672,7 @@ export const createPlacement: SystemFactory = (ctx) => {
       ctx.canvas.removeEventListener("pointerup", onPointerUp);
       ctx.canvas.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onDigit, true);
       offReplaced();
       ctx.scene.remove(ghost, claimedBorder, claimableBorder);
       claimedBorder.geometry.dispose();

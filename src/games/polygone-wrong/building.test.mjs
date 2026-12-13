@@ -4,7 +4,7 @@ import "./resolve-ts.mjs";
 
 const { cellToWorld, key, plotCells } = await import("./hex.ts");
 const { createEvents } = await import("./events.ts");
-const { FARM, TURRET, occupiedCells } = await import("./state.ts");
+const { ATTACKERS, BUILDS, FARM, TURRET, occupiedCells } = await import("./state.ts");
 const { createWorld, generatePlot } = await import("./worldgen.ts");
 const { checkPlacement, placeBuild } = await import("./placement.ts");
 const { damageBuild } = await import("./builds.ts");
@@ -12,9 +12,10 @@ const { growFarms } = await import("./farm.ts");
 const { loadAmmo, turretTarget } = await import("./turret.ts");
 
 // Start plot (0,0): house at (0,0) (radius 1), turrets at (2,-1) and (-2,1), farm anchored at (0,3), player at (-1,2).
-function world(inventory = { stone: 100, copper: 10, carrot: 100 }) {
+function world(inventory = { wood: 100, stone: 100, copper: 10, carrot: 100 }) {
   const state = createWorld(1234);
-  Object.assign(state.player.inventory, inventory);
+  // Replace the starter stack so costs are checked against exactly what each test gives.
+  state.player.inventory = { pickaxe: 1, axe: 1, ...inventory };
   const events = createEvents();
   const log = [];
   for (const type of [
@@ -89,7 +90,7 @@ test("building on a plot next to claimed land claims it; plots further out need 
     ["plot:claimed", { key: "1,0" }],
     ["build:placed", { id }],
   ]);
-  assert.equal(state.player.inventory.stone, 98);
+  assert.equal(state.player.inventory.wood, 100 - BUILDS.wall.cost.wood);
   assert.equal(checkPlacement(state, "wall", farCell, 0).problem, null);
 });
 
@@ -112,21 +113,24 @@ test("attack units keep two cells apart from each other, but not from walls", ()
 });
 
 test("placing pays the cost; unaffordable or invalid placements change nothing", () => {
-  const { state, events } = world({ stone: 5 });
+  const { state, events } = world({ stone: 5, wood: 5 });
   assert.equal(placeBuild(state, events, "turret", { q: 0, r: -3 }, 0), null);
   assert.equal(placeBuild(state, events, "wall", { q: 0, r: 0 }, 0), null);
   assert.equal(state.player.inventory.stone, 5);
+  assert.equal(state.player.inventory.wood, 5);
   const id = placeBuild(state, events, "wall", { q: 3, r: 0 }, 2);
   assert.equal(state.builds[id].rotation, 2);
-  assert.equal(state.builds[id].hp, 10);
-  assert.equal(state.player.inventory.stone, 3);
+  assert.equal(state.builds[id].hp, BUILDS.wall.hp);
+  assert.equal(state.builds[id].level, 1);
+  // Walls start as a wooden palisade.
+  assert.equal(state.player.inventory.wood, 5 - BUILDS.wall.cost.wood);
 });
 
 test("damageBuild removes a build at 0 hp and flags the house", () => {
   const { state, events, log } = world();
   const wall = placeBuild(state, events, "wall", { q: 3, r: 0 }, 0);
   assert.equal(damageBuild(state, events, wall, 4), false);
-  assert.equal(state.builds[wall].hp, 6);
+  assert.equal(state.builds[wall].hp, BUILDS.wall.hp - 4);
   assert.equal(damageBuild(state, events, wall, 99), true);
   assert.equal(state.builds[wall], undefined);
   assert.equal(damageBuild(state, events, wall, 1), false);
@@ -175,7 +179,8 @@ test("turrets target the nearest enemy in range and load stone up to the cap", (
   enemy("near", 1.5);
   assert.equal(turretTarget(state, from).id, "near");
 
+  // Each stone loads ATTACKERS.turret.shotsPerItem shots.
   assert.equal(loadAmmo(state, turret.id), TURRET.maxAmmo);
-  assert.equal(state.player.inventory.stone, 10);
+  assert.equal(state.player.inventory.stone, 60 - Math.ceil(TURRET.maxAmmo / ATTACKERS.turret.shotsPerItem));
   assert.equal(loadAmmo(state, turret.id), 0);
 });

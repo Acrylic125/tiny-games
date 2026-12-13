@@ -91,10 +91,16 @@ export const createHud: SystemFactory = (ctx) => {
     el.animate([{ transform: "scale(1)" }, { transform: "scale(1.06)" }, { transform: "scale(1)" }], { duration: 220 });
   }
 
-  function tryEat() {
+  /** The selected hotbar item when it is food (carrots, berries), else carrots. */
+  function selectedFood() {
+    const item = ctx.state.player.hotbar[ctx.state.player.selected];
+    return item && ITEMS[item].food > 0 ? item : "carrot";
+  }
+
+  function tryEat(item: ItemId = selectedFood()) {
     const { player } = ctx.state;
     const full = player.hunger >= PLAYER.maxHunger && player.health >= PLAYER.maxHealth;
-    if (full || !eat(player)) {
+    if (full || !eat(player, item)) {
       eatButton.animate([{ translate: "0" }, { translate: "-4px" }, { translate: "4px" }, { translate: "0" }], { duration: 200 });
       return;
     }
@@ -108,7 +114,8 @@ export const createHud: SystemFactory = (ctx) => {
       picked = null;
       return;
     }
-    if (player.selected === slot && player.hotbar[slot] === "carrot") {
+    const slotItem = player.hotbar[slot];
+    if (player.selected === slot && slotItem && ITEMS[slotItem].food > 0) {
       tryEat();
       return;
     }
@@ -141,8 +148,8 @@ export const createHud: SystemFactory = (ctx) => {
           </button>`;
       })
       .join("");
-    const carrotSelected = player.hotbar[player.selected] === "carrot";
-    eatButton.style.display = carrotSelected ? "flex" : "none";
+    const selectedItem = player.hotbar[player.selected];
+    eatButton.style.display = selectedItem && ITEMS[selectedItem].food > 0 ? "flex" : "none";
   }
 
   function renderBackpack() {
@@ -186,7 +193,7 @@ export const createHud: SystemFactory = (ctx) => {
           )
           .join("")}
       </div>
-      ${picked === "carrot" ? `<button data-eat class="mx-auto rounded-full bg-[#f3e2c2] px-4 py-1 text-sm font-black active:translate-y-[1px]">Eat a carrot</button>` : ""}`;
+      ${picked && ITEMS[picked].food > 0 ? `<button data-eat class="mx-auto rounded-full bg-[#f3e2c2] px-4 py-1 text-sm font-black active:translate-y-[1px]">Eat ${ITEMS[picked].name.toLowerCase()}</button>` : ""}`;
   }
 
   root.addEventListener("click", (e) => {
@@ -198,7 +205,9 @@ export const createHud: SystemFactory = (ctx) => {
     } else if (itemButton) {
       const item = ITEM_IDS.find((i) => i === itemButton.dataset.item) ?? null;
       picked = picked === item ? null : item;
-    } else if (e.target.closest("[data-eat]") || e.target.closest('[data-ref="eat"]')) {
+    } else if (e.target.closest("[data-eat]") && picked) {
+      tryEat(picked);
+    } else if (e.target.closest('[data-ref="eat"]')) {
       tryEat();
     } else if (e.target.closest('[data-ref="bag"]')) {
       setOpen(!open);

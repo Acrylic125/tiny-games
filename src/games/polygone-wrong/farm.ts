@@ -1,17 +1,23 @@
-import { buildCentre } from "./builds";
 import type { SystemFactory } from "./context";
-import { registerInteractions } from "./interactions";
-import { addItem } from "./inventory";
-import { FARM, type GameState } from "./state";
+import type { GameState } from "./state";
+import { farmStats } from "./upgrades";
 
-/** Advances every carrot farm by `dt` seconds; farms only grow in daylight. */
+/**
+ * Advances every carrot farm by `dt` seconds; farms only grow in daylight, at their level's interval
+ * (`FARM.levels`), and stop once `stored` reaches the level's capacity.
+ */
 export function growFarms(state: GameState, dt: number) {
   if (state.time.phase !== "day") return;
   for (const b of Object.values(state.builds)) {
     if (b.type !== "carrot-farm") continue;
+    const { interval, capacity } = farmStats(b);
+    if (b.stored >= capacity) {
+      b.timer = 0;
+      continue;
+    }
     b.timer += dt;
-    while (b.timer >= FARM.interval) {
-      b.timer -= FARM.interval;
+    while (b.timer >= interval && b.stored < capacity) {
+      b.timer -= interval;
       b.stored++;
     }
   }
@@ -20,38 +26,8 @@ export function growFarms(state: GameState, dt: number) {
 /** The carrot-farm GLB has six carrot nodes; more stored carrots than that still show as six. */
 const CARROT_NODES = 6;
 
-/** Grows carrots on farms during the day, shows them on the model, and registers "Collect N carrots". */
+/** Grows carrots on farms during the day and shows them on the model. Collecting is in `build-options.ts`. */
 export const createFarms: SystemFactory = (ctx) => {
-  const offInteractions = registerInteractions((c) => {
-    const { state } = c;
-    if (state.player.scene !== "overworld") return [];
-    return Object.values(state.builds)
-      .filter((b) => b.type === "carrot-farm")
-      .map((b) => {
-        let label = "Carrots growing";
-        let reason: string | undefined = "Not ripe yet";
-        if (b.stored > 0) {
-          label = `Collect ${b.stored} carrot${b.stored === 1 ? "" : "s"}`;
-          reason = undefined;
-        } else if (state.time.phase === "night") {
-          reason = "Grows by day";
-        }
-        return {
-          id: b.id,
-          label,
-          pos: buildCentre(b),
-          enabled: b.stored > 0,
-          reason,
-          run() {
-            const farm = c.state.builds[b.id];
-            if (!farm || farm.stored <= 0) return;
-            addItem(c.state.player, "carrot", farm.stored);
-            farm.stored = 0;
-          },
-        };
-      });
-  });
-
   return {
     update(dt) {
       growFarms(ctx.state, dt);
@@ -65,6 +41,6 @@ export const createFarms: SystemFactory = (ctx) => {
         }
       }
     },
-    dispose: offInteractions,
+    dispose() {},
   };
 };

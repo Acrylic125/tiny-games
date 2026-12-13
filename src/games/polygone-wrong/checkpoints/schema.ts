@@ -39,6 +39,8 @@ export const GameStateSchema: z.ZodType<GameState> = z.object({
       ammo: z.number(),
       stored: z.number(),
       timer: z.number(),
+      // Saves from before upgrades have no level.
+      level: z.number().default(1),
     }),
   ),
   resources: z.record(
@@ -62,6 +64,7 @@ export const GameStateSchema: z.ZodType<GameState> = z.object({
     inventory: z.record(z.string(), z.number()).refine((inv) => Object.keys(inv).every((k) => Object.hasOwn(ITEMS, k))),
     hotbar: z.array(ItemId.nullable()),
     selected: z.number(),
+    tools: z.object({ axe: z.number(), pickaxe: z.number() }).default({ axe: 1, pickaxe: 1 }),
   }),
   enemies: z.record(
     z.string(),
@@ -72,11 +75,34 @@ export const GameStateSchema: z.ZodType<GameState> = z.object({
       facing: z.number(),
       hp: z.number(),
       target: z.string().nullable(),
-      mode: z.enum(["seek", "attack", "lunge", "flee"]),
+      mode: z.enum(["seek", "attack", "lunge", "flee", "fuse"]),
       timer: z.number(),
+      cooldown: z.number().default(0),
       carrying: z.number(),
     }),
   ),
+  // Defaulted so saves from before objectives still load.
+  objectives: z
+    .object({ done: z.array(z.string()), hints: z.array(z.string()), collapsed: z.boolean() })
+    .default({ done: [], hints: [], collapsed: false }),
+  // Defaulted so saves from before night threats still load.
+  night: z
+    .object({
+      plan: z
+        .object({
+          day: z.number(),
+          wave: z.number(),
+          fronts: z.array(Axial),
+          spawns: z.array(z.object({ type: keyOf(ENEMIES), cell: Axial })),
+          nearPlayer: keyOf(ENEMIES).nullable(),
+        })
+        .nullable(),
+      drops: z.record(
+        z.string(),
+        z.object({ id: z.string(), item: ItemId, amount: z.number(), pos: World, ttl: z.number() }),
+      ),
+    })
+    .default({ plan: null, drops: {} }),
 });
 
 const CheckpointNodeSchema = z.object({

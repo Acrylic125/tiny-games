@@ -46,6 +46,18 @@ test("eating a carrot restores hunger and overflow heals up to max", () => {
   assert.equal(player.hotbar[2], null);
 });
 
+test("berries are food worth 1; non-food can't be eaten", () => {
+  const { player } = createWorld(1);
+  player.inventory.berries = 1;
+  player.inventory.stone = 1;
+  player.hunger = 5;
+  assert.equal(eat(player, "stone"), false);
+  assert.equal(player.inventory.stone, 1);
+  assert.equal(eat(player, "berries"), true);
+  close(player.hunger, 6);
+  assert.equal(eat(player, "berries"), false);
+});
+
 test("assigning a hotbar slot moves the item out of its old slot", () => {
   const { player } = createWorld(1);
   player.inventory.wood = 4;
