@@ -149,6 +149,7 @@ export function disposeTree(root: THREE.Object3D) {
   const seen = new Set<{ dispose(): void }>();
   root.traverse((o) => {
     if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) {
+      if (o instanceof THREE.InstancedMesh) seen.add(o);
       seen.add(o.geometry);
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       for (const m of mats) seen.add(m);
