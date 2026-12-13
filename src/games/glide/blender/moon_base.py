@@ -1,12 +1,12 @@
-"""Moon Base props: the launch ship, the crater base (dome, habitat modules, greenhouse, reactor, solar arrays,
-walkway, landing pad, rocket, rovers, astronauts, tanks, comms mast) and lunar scenery (anti-gravity lift, boulders,
-meteors).
+"""Moon Base props: the launch ship, orbital station, crater colony and lunar scenery.
 
 Units are metres; every asset stands on z=0 at its origin unless noted. Sizes the game depends on (see
 `levels/moon-base.ts`):
 - ship: hull ±16 wide, y -62…+60 (nose +y), z -4.5…+7 (the game scales it ×2.4). A launch bay is cut into the tail:
   x ±BAY_HALF, y BAY_BACK…-62, deck top z=BAY_FLOOR, roof z=BAY_ROOF; the deck runs out to LIP, where the glider
   starts. Engine nacelles: x ±11, radius 3.8, y -64…-36, axis z=-2.2.
+- station: wheel centred on the origin with radius 38 in XZ, solar wings out to x ±132.
+- quarters: base radius 34, roof z=31.
 - dome: wall radius 23, glass radius 22 sitting on z=6.5 (apex z=28.5). Module doors at angles 0/90/180/270°.
 - module: cylinder along +x from 0 to 34, axis at z=7, radius 5.5.
 - greenhouse: glass radius 17 on a 2 m base (apex z=19).
@@ -397,6 +397,9 @@ def greenhouse():
         a = k / 12 * TAU
         pts = [(math.cos(a) * 17.1 * math.cos(t), math.sin(a) * 17.1 * math.cos(t), 2 + 17.1 * math.sin(t)) for t in (i / 10 * math.pi / 2 for i in range(11))]
         parts.append(painted(tube(pts, 0.18, 6, "rib", "gloss", caps=False), hex_color("#eef0f4")))
+    for t in (0.28, 0.64, 1.02, 1.34):
+        parts.append(painted(torus(17.1 * math.cos(t), 0.13, 48, 6, "gloss", loc=(0, 0, 2 + 17.1*math.sin(t))), WHITE))
+    parts.append(painted(torus(17.5, 0.22, 64, 6, "glow", loc=(0, 0, 1.6)), hex_color("#52ebad")))
     # Terraced beds of crops under grow lights.
     rnd = random.Random(4)
     greens = [hex_color(c) for c in ("#3f8f3a", "#5aaa3c", "#2f7a46", "#7cbf4a")]
@@ -411,7 +414,7 @@ def greenhouse():
             h = 0.8 + rnd.random() * 1.1
             parts.append(painted(sphere(0.9, "matte", loc=(x, y, 3 + h * 0.5), scale=(1, 0.8, h), segments=8, rings=6), rnd.choice(greens)))
             x += 1.6 + rnd.random() * 0.5
-        parts.append(painted(box((half * 2, 0.3, 0.2), "glow", loc=(0, y, 7.5 - abs(row) * 0.6)), hex_color("#ff9fe8")))
+        parts.append(painted(box((half * 2, 0.3, 0.2), "glow", loc=(0, y, 7.5 - abs(row) * 0.6)), hex_color("#b2ffd3")))
     parts.append(painted(box((3, 2.2, 3.4), "matte", loc=(17.6, 0, 1.7)), WHITE))
     obj = join(parts, "greenhouse")
     return finish(obj, 4, ground=0)
@@ -921,29 +924,77 @@ def drill():
     return finish(obj, 4, strength=0.6, ground=0)
 
 
+def station():
+    """Transit wheel in XZ, with a 64 m clear bore and paired photovoltaic wings."""
+    parts = []
+    for y in (-5, 5):
+        for r, thickness, slot, color in ((38, 3, "hull", WHITE), (34.5, 0.65, "glow", BLUE),
+                                           (42, 0.9, "gloss", ORANGE)):
+            parts.append(painted(torus(r, thickness, 96, 10, slot, loc=(0, y, 0), rot=(math.pi/2, 0, 0)), color))
+    for i in range(24):
+        a = TAU * i / 24
+        def radial(r, y):
+            return (r * math.cos(a), y, r * math.sin(a))
+        rot = (0, -a, 0)
+        parts.append(painted(box((5, 11, 2), "gloss", loc=radial(38, 0), rot=rot), DARK))
+        if i % 3 == 0:
+            parts.append(painted(box((10, 17, 9), "hull", loc=radial(38, 0), rot=rot), PANEL))
+            parts.append(painted(box((10.2, 3, 9.2), "matte", loc=radial(38, 0), rot=rot), ORANGE))
+            parts.append(painted(box((3, 0.5, 8), "matte", loc=radial(38, -8.5), rot=rot), CHAR))
+            for dz in (-2.4, 0, 2.4):
+                p = Vector(radial(38, -8.8)) + Vector((-math.sin(a), 0, math.cos(a))) * dz
+                parts.append(painted(box((1.5, 0.3, 1.4), "window", loc=tuple(p), rot=rot), WARM))
+    for side in (-1, 1):
+        parts.append(painted(bar((side*42, 0, 0), (side*132, 0, 0), 1.6, "gloss", 12), STEEL))
+        for i in range(4):
+            x = side * (56 + 21*i)
+            for sign in (-1, 1):
+                z = sign * 20
+                parts.append(painted(box((19, 1, 36), "gloss", loc=(x, 0, z)), AMBER))
+                for col in range(3):
+                    for row in range(6):
+                        loc = (x + (col-1)*6, 0, z + (row-2.5)*5.8)
+                        parts.append(painted(box((5.7, 1.2, 5.5), "solar", loc=loc), hex_color("#274887")))
+        parts.append(painted(sphere(1.2, "glow", loc=(side*132, 0, 0)), ORANGE))
+    return finish(join(parts, "station"), 6)
+
+
+def quarters():
+    """Stacked pressurised decks, with recessed ribbon windows and an insulated roof."""
+    parts = []
+    for r, h, z, color in ((34, 2, 0, DARK), (27, 22, 2, CHAR), (25, 4, 24, WHITE),
+                           (18, 1, 28, STEEL), (12, 2, 29, PANEL)):
+        parts.append(painted(cylinder(r, h, 64, "hull", loc=(0, 0, z)), color))
+    for j in range(3):
+        z = 2 + 7*j
+        parts.append(painted(cylinder(30, 4.2, 64, "hull", loc=(0, 0, z)), WHITE))
+        parts.append(painted(cylinder(30.2, 0.6, 64, "matte", loc=(0, 0, z+3)), ORANGE))
+        for i in range(40):
+            a = TAU * i / 40
+            loc = (27*math.cos(a), 27*math.sin(a), z+5.5)
+            parts.append(painted(box((0.4, 3.5, 1.7), "window", loc=loc, rot=(0, 0, a)), WARM if (i+j*7)%5 else DARK))
+    for i in range(8):
+        a = TAU*(i+0.5)/8
+        parts.append(painted(box((6, 4, 25), "gloss", loc=(29*math.cos(a), 29*math.sin(a), 13), rot=(0, 0, a)), PANEL))
+    return finish(join(parts, "quarters"), 5, ground=0)
+
+
+from rift import bridge, conservatory, escarpment, foundation, highrise, ice, observatory, wheel
+
 reset()
+cliff = escarpment()
+paint(cliff, lambda p, n, s, i: mix(hex_color("#151731"), hex_color("#9691ae"),
+      max(0, p.z)**2 * (.38 + max(0, n.z)*.62) + .085 * math.sin(i*37)))
 objs = [
+    highrise(), ice(), cliff, bridge(), conservatory(), foundation(), observatory(), wheel(),
+    station(),
+    quarters(),
     ship(),
-    dome(),
-    module(),
-    greenhouse(),
-    reactor(),
     solar(),
-    walkway(),
     pad(),
     rocket(),
-    rover(),
-    astronaut(),
-    tanks(),
-    mast(),
     lift(),
-    hangar(),
     dish(),
-    container(),
-    lander(),
-    lamp(),
-    tower(),
-    drill(),
     rock("meteor", 3, True),
     rock("boulder", 7, False),
 ]

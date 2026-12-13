@@ -916,6 +916,14 @@ const glide: GameModule = {
       }
 
       if (level) {
+        const showcasing = mode === "menu" || mode === "loading";
+        level.visuals.group.visible = !showcasing;
+        // Cover the entire colony in the orbit view, then recover fine shadows in flight.
+        const extent = showcasing ? level.def.showcase.radius * 0.8 : 90;
+        if (sun.shadow.camera.right !== extent) {
+          Object.assign(sun.shadow.camera, { left: -extent, right: extent, top: extent, bottom: -extent });
+          sun.shadow.camera.updateProjectionMatrix();
+        }
         level.guide.update(dt, run.flight.position, run.progress, run.nextRing, mode === "flying" || mode === "countdown");
         level.particles.center.value.copy(camera.position);
         sun.position.copy(sun.target.position).addScaledVector(sunDir, 400);
