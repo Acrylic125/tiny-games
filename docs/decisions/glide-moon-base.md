@@ -1,4 +1,22 @@
-# glide: Moon Base (first real map)
+# Glide Moon Base — the rift
+
+The pilot jumps from the ship, boosts through the orbital station and banks west into the lift valley. Beyond the meteor shower, the course descends over the glass gardens, crosses the rotating accelerator at node 15, then curls back around the eastern towers to the pad. Earth sits to the left of the launch heading.
+
+## Layout
+
+The colony spans a 215 m deep impact basin. The irregular terrain and basalt columns carry separate decks at elevations from −73 to +28 m. Bridges follow the actual slope between decks, with one box collider per truss span. The 244 m diameter accelerator rotates around its bore, so the ring of collision spheres stays fixed.
+
+The station follows node 3. The launch height accounts for an 8.5 glide slope, a 42 m beam rise and a 20 m lift-ring rise. The last node sits 8 m before the pad center and about 7 m above the landing deck.
+
+The menu hides the flight rings and widens the shadow camera for its orbit. Countdown restores the rings and close shadows. The Blender generator imports the architecture, cliffs and ice from `src/games/glide/blender/rift.py`. Rebuild with the Moon Base command in `src/games/glide/blender/build.sh` and refresh the map card with `pnpm previews:glide moon-base` against the development server.
+
+## Verification
+
+Nine simulated runs at different meteor phases used the generated terrain, level colliders, hazards and flight integrator. Each reached the pad with all 21 score rings in about 108 seconds. The quota is 14 and par is 120 seconds. WebGPU captures checked the menu, launch, wheel approach and final turn. A collision sweep sampled the menu orbit at one-degree intervals.
+
+---
+
+# Original Moon Base design (superseded)
 
 ## Intent
 The first real glide map, replacing the `scaffold` test course. The run starts in the open launch bay of a
