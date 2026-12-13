@@ -13,6 +13,10 @@ import {
   length,
   smoothstep,
   uv,
+  attribute,
+  positionLocal,
+  step,
+  hash,
 } from "three/tsl";
 import { instanced, model, models, rng } from "../level";
 import { bump } from "../terrain";
@@ -100,11 +104,34 @@ export function city(world: World) {
   );
   corona.position.copy(orb.position);
 
-  // Forked discharges hang behind the spires, pulsing with the heart of the storm.
+  // Forked discharges strike from the heart of the storm. Each side re-strikes on its
+  // own clock: a leader races down from the orb, the channel flashes and flickers out,
+  // and the next strike takes a fresh path. Branches carry their side's clock and the
+  // point on the trunk they fork from, so they stay attached and ignite as the leader passes.
+  const bolt = attribute("bolt", "vec2");
+  const clock = time.div(bolt.x.mul(1.4).add(1.5)).add(bolt.x.mul(17));
+  const strike = clock.floor();
+  const phase = clock.fract();
+  const p = positionLocal;
+  const anchor = smoothstep(0, 140, length(p.sub(vec3(orb.position))));
+  const path = p.mul(0.0105).add(vec3(strike.mul(7.31), time.mul(0.35), strike.mul(3.17)));
+  const jag = p.mul(0.047).add(vec3(strike.mul(5.9), time.mul(2.1), 0));
+  const swing = vec3(mx_noise_float(path), mx_noise_float(path.add(31.7)), mx_noise_float(path.add(63.1)).mul(0.4))
+    .mul(46)
+    .add(vec3(mx_noise_float(jag), mx_noise_float(jag.add(11.3)), 0).mul(7));
+  const leader = phase.div(0.085).sub(bolt.y).sub(uv().x.mul(0.62));
+  const reached = step(0, leader);
+  const tip = smoothstep(0.12, 0, leader).mul(reached).mul(step(phase, 0.12));
+  const live = hash(strike.add(bolt.x.mul(101))).greaterThan(0.22).select(1, 0.18);
+  const flicker = hash(time.mul(24).floor().add(bolt.x.mul(57))).mul(0.6).add(0.4);
+  const flash = phase.sub(0.085).max(0).mul(-7).exp().mul(flicker).mul(live);
   const lightning = new T.MeshBasicNodeMaterial({
-    color: 0xe58bff, transparent: true, blending: T.AdditiveBlending, depthWrite: false,
+    transparent: true, blending: T.AdditiveBlending, depthWrite: false,
   });
-  function arc(start: T.Vector3, end: T.Vector3, radius: number) {
+  lightning.positionNode = p.add(swing.mul(anchor));
+  lightning.colorNode = mix(color(0xe58bff), color(0xffffff), flash.mul(0.55)).mul(flash.mul(4.5).add(tip.mul(2.5)).add(0.6));
+  lightning.opacityNode = reached.mul(flash.add(tip).add(0.04).min(1));
+  function arc(start: T.Vector3, end: T.Vector3, radius: number, seed: number, delay: number) {
     const knots = [start, end];
     for (let step = 0; step < 5; step++) {
       const jitter = start.distanceTo(end) * 0.38 / 1.8 ** step;
@@ -115,14 +142,15 @@ export function city(world: World) {
         knots.splice(i, 0, point);
       }
     }
-    const bolt = new T.TubeGeometry(new T.CatmullRomCurve3(knots), 64, radius, 5);
-    world.add(new T.Mesh(bolt, lightning)).castShadow = false;
+    const tube = new T.TubeGeometry(new T.CatmullRomCurve3(knots), 96, radius, 5);
+    tube.setAttribute("bolt", new T.Float32BufferAttribute(new Array(tube.getAttribute("position").count).fill([seed, delay]).flat(), 2));
+    world.add(new T.Mesh(tube, lightning)).castShadow = false;
     return knots;
   }
-  for (const side of [-1, 1]) {
-    const fork = arc(orb.position, orb.position.clone().add(new V(side * (510 + random() * 183), -840 - random() * 146, -116)), 2.1);
+  for (const [side, seed] of [[-1, 0.13], [1, 0.71]]) {
+    const fork = arc(orb.position, orb.position.clone().add(new V(side * (510 + random() * 183), -840 - random() * 146, -116)), 2.1, seed, 0);
     for (const i of [6, 13, 22]) {
-      arc(fork[i], fork[i].clone().add(new V(side * (92 + random() * 105), -random() * 270, -35)), 1.05);
+      arc(fork[i], fork[i].clone().add(new V(side * (92 + random() * 105), -random() * 270, -35)), 1.05, seed, (i / (fork.length - 1)) * 0.62);
     }
   }
 
@@ -188,7 +216,6 @@ export function city(world: World) {
   return {
     foundation,
     update(t: number) {
-      lightning.opacity = 0.45 + 0.27 * Math.sin(t * 2) + 0.07 * Math.sin(t * 12);
       corona.rotation.set(0.23 * t, 0.37 * t, 0);
       halo.scale.setScalar(1 + 0.12 * Math.sin(t * 2));
     },
