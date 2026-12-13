@@ -10,36 +10,19 @@ const TOUCH_REACH = 60;
 const SENSOR_TIMEOUT_MS = 1500;
 
 /**
- * Gravity as a unit vector in screen space (+x right, +y up, +z out of the screen), from the W3C
- * `deviceorientation` beta/gamma (degrees) and the screen rotation `screenAngle` (degrees; 90 means the
- * device is turned a quarter counter-clockwise, as in `screen.orientation.angle` on Android).
- * Working from the gravity vector rather than raw beta/gamma avoids the jump where gamma wraps
- * at ±90° and beta flips by 180°, which happens exactly when a landscape phone is held near upright.
+ * Gravity as a unit vector in the portrait screen's space (+x right, +y up, +z out of the screen), from
+ * the W3C `deviceorientation` beta/gamma (degrees). Flight is held in portrait (see `holdPortrait`), so
+ * the screen frame is the device frame. Working from the gravity vector rather than raw beta/gamma
+ * avoids the jump where gamma wraps at ±90° and beta flips by 180°.
  */
-export function screenGravity(beta: number, gamma: number, screenAngle: number) {
+export function screenGravity(beta: number, gamma: number) {
   const b = beta * DEG;
   const g = gamma * DEG;
-  const a = screenAngle * DEG;
-  const dx = Math.sin(g) * Math.cos(b);
-  const dy = -Math.sin(b);
   return {
-    x: dx * Math.cos(a) - dy * Math.sin(a),
-    y: dx * Math.sin(a) + dy * Math.cos(a),
+    x: Math.sin(g) * Math.cos(b),
+    y: -Math.sin(b),
     z: -Math.cos(g) * Math.cos(b),
   };
-}
-
-/**
- * Screen rotation (0/90/180/270) implied by gravity: the edge nearest the floor is the bottom of the
- * screen. Null when the phone is too close to flat to tell. Used instead of `screen.orientation.angle`
- * when possible because iPhones with rotation lock keep reporting portrait, and the angle's sign
- * convention could not be verified on real iOS hardware.
- */
-export function gravityScreenAngle(beta: number, gamma: number) {
-  const g = screenGravity(beta, gamma, 0);
-  if (Math.hypot(g.x, g.y) < 0.4) return null;
-  const angle = Math.round(Math.atan2(-g.x, -g.y) / (Math.PI / 2)) * 90;
-  return (angle + 360) % 360;
 }
 
 /** Roll: right edge down is positive. Pitch: 0 with the screen flat facing up, π/2 upright facing the player. */
@@ -85,12 +68,12 @@ export function createMobileSteering(opts: {
     <div data-ref="ring" class="absolute left-0 top-0 hidden h-[120px] w-[120px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/10 ring-2 ring-white/40">
       <div data-ref="knob" class="absolute left-1/2 top-1/2 h-12 w-12 rounded-full bg-white/80 shadow-[0_0_16px_rgba(255,255,255,0.6)]"></div>
     </div>
-    <button data-ref="pause" aria-label="Pause" class="pointer-events-auto absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] grid h-12 w-12 place-items-center rounded-full bg-black/40 text-lg font-black ring-1 ring-white/25 backdrop-blur-md active:bg-white/25">II</button>
+    <button data-ref="pause" aria-label="Pause" class="pointer-events-auto absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] grid h-12 w-12 place-items-center rounded-full bg-black/50 text-lg font-black ring-1 ring-white/25 active:bg-white/25">II</button>
     <div class="absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] flex flex-col items-end gap-2">
-      <button data-ref="recenter" class="pointer-events-auto hidden rounded-full bg-black/40 px-4 py-3 text-xs font-bold uppercase tracking-widest ring-1 ring-white/25 backdrop-blur-md active:bg-white/25">Recenter</button>
-      <button data-ref="toggle" class="pointer-events-auto hidden rounded-full bg-black/40 px-4 py-3 text-xs font-bold uppercase tracking-widest ring-1 ring-white/25 backdrop-blur-md active:bg-white/25"></button>
+      <button data-ref="recenter" class="pointer-events-auto hidden rounded-full bg-black/50 px-4 py-3 text-xs font-bold uppercase tracking-widest ring-1 ring-white/25 active:bg-white/25">Recenter</button>
+      <button data-ref="toggle" class="pointer-events-auto hidden rounded-full bg-black/50 px-4 py-3 text-xs font-bold uppercase tracking-widest ring-1 ring-white/25 active:bg-white/25"></button>
     </div>
-    <div data-ref="notice" class="absolute left-1/2 top-[38%] hidden -translate-x-1/2 whitespace-nowrap rounded-full bg-black/55 px-4 py-2 text-sm font-semibold backdrop-blur-md"></div>
+    <div data-ref="notice" class="absolute left-1/2 top-[38%] hidden -translate-x-1/2 whitespace-nowrap rounded-full bg-black/60 px-4 py-2 text-sm font-semibold"></div>
   `;
   opts.container.appendChild(root);
 
@@ -113,7 +96,6 @@ export function createMobileSteering(opts: {
   let shown = false;
 
   let sample: { beta: number; gamma: number } | null = null;
-  let quadrant = 0;
   let neutral = { roll: 0, pitch: 0 };
   let needsCalibration = true;
   let sensorTimer = 0;
@@ -145,12 +127,10 @@ export function createMobileSteering(opts: {
 
   function currentTilt() {
     if (!sample) return null;
-    return screenTilt(screenGravity(sample.beta, sample.gamma, quadrant));
+    return screenTilt(screenGravity(sample.beta, sample.gamma));
   }
 
   function calibrate() {
-    if (!sample) return;
-    quadrant = gravityScreenAngle(sample.beta, sample.gamma) ?? screen.orientation?.angle ?? 0;
     const t = currentTilt();
     if (t) neutral = t;
     needsCalibration = false;
@@ -222,21 +202,22 @@ export function createMobileSteering(opts: {
     if (useTilt || dragId !== null) return;
     // Touch pointers are implicitly captured by the element they start on; the pad covers the screen.
     dragId = e.pointerId;
-    dragOrigin.x = e.clientX;
-    dragOrigin.y = e.clientY;
+    // offsetX/Y are in the pad's own frame, which stays right when holdPortrait turns the game.
+    // The pad fills the root, so they also place the ring.
+    dragOrigin.x = e.offsetX;
+    dragOrigin.y = e.offsetY;
     dragStick.x = 0;
     dragStick.y = 0;
-    const rect = root.getBoundingClientRect();
-    ring.style.left = `${e.clientX - rect.left}px`;
-    ring.style.top = `${e.clientY - rect.top}px`;
+    ring.style.left = `${e.offsetX}px`;
+    ring.style.top = `${e.offsetY}px`;
     knob.style.transform = "translate(-50%, -50%)";
     ring.classList.remove("hidden");
   };
 
   const onPadMove = (e: PointerEvent) => {
     if (e.pointerId !== dragId) return;
-    let x = (e.clientX - dragOrigin.x) / TOUCH_REACH;
-    let y = -(e.clientY - dragOrigin.y) / TOUCH_REACH;
+    let x = (e.offsetX - dragOrigin.x) / TOUCH_REACH;
+    let y = -(e.offsetY - dragOrigin.y) / TOUCH_REACH;
     const len = Math.hypot(x, y);
     if (len > 1) {
       x /= len;
@@ -258,10 +239,6 @@ export function createMobileSteering(opts: {
     if (document.hidden) opts.onPause();
   };
 
-  const onScreenRotate = () => {
-    needsCalibration = true;
-  };
-
   pad.addEventListener("pointerdown", onPadDown);
   pad.addEventListener("pointermove", onPadMove);
   pad.addEventListener("pointerup", onPadUp);
@@ -275,7 +252,6 @@ export function createMobileSteering(opts: {
   window.addEventListener("pointerdown", onPointerType, true);
   window.addEventListener("pointermove", onPointerType, true);
   document.addEventListener("visibilitychange", onVisibility);
-  screen.orientation?.addEventListener("change", onScreenRotate);
 
   return {
     /** True when the player is on a touch device; mouse/pointer-lock steering should stand down. */
@@ -323,7 +299,6 @@ export function createMobileSteering(opts: {
       window.removeEventListener("pointerdown", onPointerType, true);
       window.removeEventListener("pointermove", onPointerType, true);
       document.removeEventListener("visibilitychange", onVisibility);
-      screen.orientation?.removeEventListener("change", onScreenRotate);
       root.remove();
     },
   };

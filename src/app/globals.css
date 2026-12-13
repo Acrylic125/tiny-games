@@ -18,3 +18,18 @@ body {
   color: var(--foreground);
   font-family: var(--font-geist-sans), system-ui, sans-serif;
 }
+
+/* Portrait hold for phones that rotated to landscape anyway (see src/lib/orientation.ts). !important
+   beats the inline pseudo-fullscreen styles from src/lib/fullscreen.ts on the same element. */
+@media (orientation: landscape) and (pointer: coarse) {
+  [data-portrait-lock] {
+    position: fixed !important;
+    inset: auto !important;
+    top: 50% !important;
+    left: 50% !important;
+    width: 100dvh !important;
+    height: 100dvw !important;
+    z-index: 50 !important;
+    transform: translate(-50%, -50%) rotate(var(--portrait-turn, -90deg));
+  }
+}

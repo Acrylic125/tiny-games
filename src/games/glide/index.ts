@@ -4,6 +4,7 @@ import { bloom } from "three/addons/tsl/display/BloomNode.js";
 import { fxaa } from "three/addons/tsl/display/FXAANode.js";
 import { ao } from "three/addons/tsl/display/GTAONode.js";
 import { enterFullscreen, exitFullscreen, isFullscreen, onFullscreenChange } from "@/lib/fullscreen";
+import { holdPortrait } from "@/lib/orientation";
 import type { GameModule } from "../types";
 import { loadAssets } from "./assets";
 import { grabPreview, previewCaptureId } from "./capture";
@@ -216,6 +217,8 @@ const glide: GameModule = {
     /** Fullscreen is held while a map is played (loading, flight, pause, results) and released on the menu. */
     let wantFullscreen = false;
     let fullscreenLost = false;
+    /** Play is portrait-only on phones; the menu follows the device. */
+    let releasePortrait: (() => void) | null = null;
 
     const stick = { x: 0, y: 0 };
     const mobile = createMobileSteering({
@@ -371,11 +374,12 @@ const glide: GameModule = {
       // Pointer lock and the iOS motion-permission prompt need the gesture's activation, which a
       // fullscreen request can consume, so they go first.
       capturePointer();
+      releasePortrait ??= holdPortrait(container);
       void enterFullscreen(container).then((native) => {
         if (!native) return;
-        // Android only; desktop and iOS reject, which is fine.
-        const orientation = screen.orientation as ScreenOrientation & { lock?: (o: "landscape") => Promise<void> };
-        orientation.lock?.("landscape").catch(() => {});
+        // Android only; desktop and iOS reject, which is fine. iPhone is held upright by holdPortrait.
+        const orientation = screen.orientation as ScreenOrientation & { lock?: (o: "portrait") => Promise<void> };
+        orientation.lock?.("portrait").catch(() => {});
       });
     }
 
@@ -383,6 +387,8 @@ const glide: GameModule = {
       mode = "menu";
       wantFullscreen = false;
       exitFullscreen(container);
+      releasePortrait?.();
+      releasePortrait = null;
       glider.root.visible = false;
       for (const t of trails) t.mesh.visible = false;
       if (document.pointerLockElement === canvas) document.exitPointerLock();
@@ -1029,6 +1035,7 @@ const glide: GameModule = {
         pending?.abort.abort();
         stopFullscreenWatch();
         exitFullscreen(container);
+        releasePortrait?.();
         window.removeEventListener("mousemove", onMouseMove);
         window.removeEventListener("keydown", onKeyDown);
         canvas.removeEventListener("click", onCanvasClick);
