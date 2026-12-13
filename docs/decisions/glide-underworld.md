@@ -1,18 +1,22 @@
 # Glide — Underworld
 
-The third course starts at Mythril Mine’s portal. It has 15 rings, an 11-ring quota and a 76-second par. Seven fire vents shoot across the full width or height of the cave. Their axes pass beside, above or below the guide so the marked route stays flyable at peak pressure.
+The third course opens above a lava channel beyond Mythril Mine’s portal. Basalt shelves and banks of glowing crystals line the passage. The course has 21 rings, a 14-ring quota and a 106-second par. Seven fire vents shoot across the full width or height of the cave. Their axes pass beside, above or below the guide so the marked route stays flyable at peak pressure.
 
 ## Breach and pursuit
 
 A 5.8-second cutscene begins 44 metres before the central steam vent. The camera swings out over the lake as one worm erupts. Its first lunge passes under the rising glider. The geyser lifts the pilot from 10 metres above the lava to 35 metres, returning control at the elevated sixth course node. The score clock pauses for the scene. Desktop and phone pilots keep their normal controls and orientation.
 
-One articulated worm follows the pilot, gaining on slow gliders at 24 m/s. It overtakes on the right and sweeps through the walls twice. Each jaw movement continues across the ring plane and into the opposite wall.
+The channel opens onto a 900-metre-wide caldera. Lava pours from the surrounding cliffs into a lake below broken galleries. A fractured sun hangs above the central spire. The spray around each vent is decorative. The tapering molten core determines contact.
 
-## Volcanic pipe
+The worm overtakes on the right and cuts across the lake, forcing a bank to the left. During the climb it makes twelve passes between the central spire and the outer wall. A red cross marks the pilot’s projected lane based on their radius and altitude when the worm commits. The pilot can then bank away from that lane. Stalling or reversing gives the worm time to close the gap.
 
-From 760 to 1,760 metres into the course, the updraft adds 480 metres of lift. Each physics step applies the difference in lift between the old and new depths. This keeps the climb consistent at different speeds while leaving yaw, pitch and sink under normal flight physics. The camera and glider angle follow the slope ahead.
+The worm follows a single curve through the rock. Each strike updates the part of the curve ahead of the head. The 46 armour segments follow at 6.4-metre intervals measured along that curve. The jaw and armour share a spine for rendering and collision. The worm dives back into the rock near the rim.
 
-The basalt walls narrow to a 21-metre horizontal radius and bend from side to side. The pilot must steer through these bends. The pipe flares open at the rim and the run ends 40 metres beyond it, at the foot of the tower. There is no chasing eye or summit landing.
+## Climbing escape
+
+The guide makes a full turn around the spire, rising 480 metres and weaving between inner and outer lanes. The updraft supplies 631 metres of lift over the turn to offset glide losses. Each physics step applies the difference in lift between the old and new horizontal positions. The previous angle disambiguates the start and end of the loop. Only the encounter step advances this reference, so camera lookahead cannot move the pilot through the course.
+
+After clearing the rim, the pilot flies the last four rings toward the tower. The score clock excludes the geyser cutscene.
 
 The Blender generator in `src/games/glide/blender/underworld.py` builds the rib cage, vents, jaw, armour, ruined arches, grasping hands and tower. Run `node --test src/games/glide/*.test.mjs` for route clearance, flame range, cutscene order, pursuit, steering and reset checks.
 

@@ -26,8 +26,8 @@ export type LevelRuntime = {
   landingYaw?: number;
   /** Usable deck radius. Touching down from above also finishes, before scenery collision checks. */
   landingRadius?: number;
-  /** Cumulative lift at a given depth, shared by flight and the chase camera. */
-  updraft?: (z: number) => number;
+  /** Cumulative lift at a horizontal position, shared by flight and the chase camera. */
+  updraft?: (x: number, z: number) => number;
   finishView?: { duration: number; frame(camera: THREE.PerspectiveCamera, progress: number): void };
   cameraLift?: (z: number) => number;
   hideFinishGate?: boolean;

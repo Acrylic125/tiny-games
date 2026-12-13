@@ -920,18 +920,21 @@ const glide: GameModule = {
     const upWorld = new THREE.Vector3();
     const projected = new THREE.Vector3();
 
-    function climbAngle(z: number) {
+    function climbAngle() {
       const lift = level?.runtime.updraft;
-      return lift && !autopilot ? Math.atan2(lift(z - 25) - lift(z), 25) : 0;
+      if (!lift || autopilot) return 0;
+      const { position: { x, z }, yaw } = run.flight;
+      return Math.atan2(lift(x - 25 * Math.sin(yaw), z - 25 * Math.cos(yaw)) - lift(x, z), 25);
     }
 
     function syncGlider() {
       const f = run.flight;
       glider.root.position.copy(f.position);
-      glider.root.rotation.set(f.pitch + climbAngle(f.position.z), f.yaw, f.roll);
+      glider.root.rotation.set(f.pitch + climbAngle(), f.yaw, f.roll, level?.runtime.updraft ? "YXZ" : "XYZ");
       glider.root.updateMatrixWorld(true);
     }
 
+    const devCam = process.env.NODE_ENV === "development" ? new URLSearchParams(location.search).get("cam")?.split(",").map(Number) : undefined; // TMPCAM
     function placeMenuCamera(t: number) {
       if (!level) return;
       level.runtime.showcase?.();
@@ -945,12 +948,18 @@ const glide: GameModule = {
         camera.updateProjectionMatrix();
       }
       sun.target.position.set(...s.center);
+      if (devCam) {
+        camera.position.set(devCam[0], devCam[1], devCam[2]);
+        camera.lookAt(devCam[3], devCam[4], devCam[5]);
+        camera.fov = 75;
+        camera.updateProjectionMatrix();
+      }
     }
 
     function chaseCamera(dt: number) {
       if (!level) return;
       const f = run.flight;
-      headingOf(f.yaw, f.pitch * 0.5 + climbAngle(f.position.z), fwd);
+      headingOf(f.yaw, f.pitch * 0.5 + climbAngle(), fwd);
       desired.copy(f.position).addScaledVector(fwd, -13);
       desired.y += 5.5;
       camera.position.lerp(desired, 1 - Math.exp(-9 * dt));

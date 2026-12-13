@@ -54,7 +54,7 @@ export function stepFlight(
   input: { x: number; y: number },
   dt: number,
   env: { wind: Vector3; drag: number },
-  updraft?: (z: number) => number,
+  updraft?: (x: number, z: number) => number,
 ) {
   const blend = 1 - Math.exp(-FLIGHT.pitchResponse * dt);
 
@@ -93,8 +93,8 @@ export function stepFlight(
   s.velocity.copy(dir).multiplyScalar(s.speed).add(s.impulse);
   s.velocity.y -= sink;
   if (updraft && dt > 0) {
-    const z = s.position.z;
-    s.velocity.y += (updraft(z + s.velocity.z * dt) - updraft(z)) / dt;
+    const { x, z } = s.position;
+    s.velocity.y += (updraft(x + s.velocity.x * dt, z + s.velocity.z * dt) - updraft(x, z)) / dt;
   }
   s.position.addScaledVector(s.velocity, dt);
 
