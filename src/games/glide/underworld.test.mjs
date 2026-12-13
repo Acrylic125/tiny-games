@@ -22,14 +22,58 @@ test("the approach clears the vents at every pressure", () => {
   assert.equal(runtime.landing, undefined);
 });
 
-test("a horizontal jet reaches the opposite wall and retracts", () => {
-  const far = course.start.position.clone().set(32, 120 - 9.5 + 12, 905);
-  const sample = (phase) => {
-    runtime.update((phase + 16 * Math.PI * 2 - 95) / 2.4, dt);
-    return runtime.encounter(far, FLIGHT.radius, dt);
+test("the jet clears the nozzle first and carries its tail to the far wall", () => {
+  const jet = world.group.getObjectByName("vent-jet");
+  const point = new Vector3(0, 122.5, 905);
+  const hit = (x) => runtime.encounter(point.setX(x), FLIGHT.radius, dt);
+  const shutdown = (Math.PI - Math.asin(0.4) + 16 * Math.PI * 2 - 95) / 2.4;
+  runtime.update(shutdown - 0.7, dt);
+  const fullWidth = jet.scale.x;
+  runtime.update(shutdown - 0.1, dt);
+  const thinning = jet.scale.x;
+  assert.ok(thinning < fullWidth);
+  assert.match(hit(-20), /magma/);
+  assert.match(hit(32), /magma/);
+  const front = jet.position.x + jet.scale.y / 2;
+  runtime.update(shutdown + 0.24, dt);
+  assert.ok(jet.scale.x < thinning && jet.scale.x > 0);
+  assert.ok(jet.position.x - jet.scale.y / 2 > -10);
+  assert.ok(Math.abs(jet.position.x + jet.scale.y / 2 - front) < 1e-5);
+  assert.equal(hit(-20), undefined);
+  assert.match(hit(32), /magma/);
+  runtime.update(shutdown + 0.55, dt);
+  assert.equal(jet.visible, false);
+  assert.equal(hit(32), undefined);
+});
+
+test("lava beads keep falling after the horizontal jet switches off", () => {
+  const spray = world.group.getObjectByName("vent-spatter");
+  const shutdown = (Math.PI - Math.asin(0.4) + 16 * Math.PI * 2 - 95) / 2.4;
+  const sample = (elapsed) => {
+    runtime.update(shutdown + elapsed, dt);
+    assert.ok(spray.visible && spray.count > 20);
+    const matrix = new Matrix4();
+    // Droplets leave the packed instance buffer at different times. On this
+    // horizontal vent their constant z coordinate identifies each trajectory.
+    const positions = new Map();
+    for (let i = 0; i < spray.count; i++) {
+      spray.getMatrixAt(i, matrix);
+      const p = new Vector3().setFromMatrixPosition(matrix);
+      positions.set(p.z, p);
+    }
+    return positions;
   };
-  assert.match(sample(Math.PI / 2), /magma/);
-  assert.equal(sample(-Math.PI / 2), undefined);
+  const first = sample(0.54), middle = sample(0.62), last = sample(0.70);
+  let falling = 0;
+  for (const [z, a] of first) {
+    const b = middle.get(z), c = last.get(z);
+    if (!b || !c || b.x === a.x) continue;
+    assert.ok(b.x > a.x && c.x > b.x, "detached drops retain forward momentum");
+    assert.ok(a.y > b.y && b.y - c.y > a.y - b.y, "gravity accelerates the fall");
+    falling++;
+  }
+  assert.ok(falling > 10);
+  assert.deepEqual(sample(0.62), middle, "motion depends only on vent phase");
 });
 
 function enter() {

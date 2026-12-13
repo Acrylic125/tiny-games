@@ -73,15 +73,24 @@ function magma(core = false) {
 
 // Local +Y runs downstream, including for inverted falls. Carry the ridges
 // through the silhouette so rotation and changing jet length don't slide the skin.
-export function torrent(fall = false) {
+export function torrent(fall = false, segment?: T.Node<"vec2">) {
   const mat = new T.MeshBasicNodeMaterial();
-  const stream = vec3(positionLocal.xz.mul(2.4), uv().y.mul(7).sub(time.mul(3.8)));
+  // Keep the texture and taper anchored to the whole path as the tail moves downstream.
+  const along = segment ? mix(segment.x, segment.y, uv().y) : uv().y;
+  const stream = vec3(positionLocal.xz.mul(2.4), along.mul(7).sub(time.mul(segment ? 7 / transit : 3.8)));
   const rolling = mx_noise_float(stream);
   const ripple = mx_noise_float(stream.mul(3.9).add(rolling));
-  const width = rolling.mul(0.28).add(ripple.mul(0.1)).add(1);
+  let width = rolling.mul(0.28).add(ripple.mul(0.1)).add(1);
+  if (segment) {
+    const behind = along.sub(segment.x).add(rolling.mul(0.055));
+    const pinch = smoothstep(0, 0.32, behind.add(ripple.mul(0.09)));
+    const toTip = segment.y.sub(along).add(rolling.mul(0.065));
+    const nose = smoothstep(0, 0.12, toTip).sqrt();
+    width = width.mul(nose).mul(along.mul(-0.6).add(1)).mul(mix(1, pinch, smoothstep(0, 0.09, segment.x)));
+  }
   const surface = positionLocal.mul(vec3(width, 1, width));
   mat.positionNode = fall ? surface.add(vec3(0, 0, uv().y.oneMinus().pow(12).mul(4))) : surface;
-  const heat = rolling.mul(0.56).add(ripple.mul(0.23)).add(uv().y.oneMinus().mul(0.26)).add(0.41);
+  const heat = rolling.mul(0.56).add(ripple.mul(0.23)).add(along.oneMinus().mul(0.26)).add(0.41);
   const hot = mix(color("#ff5108"), color("#ffda69").mul(1.95), smoothstep(0.57, 1.04, heat));
   if (fall) {
     const strands = mx_noise_float(stream.mul(vec3(5, 5, 0.47)).add(rolling.mul(0.36)));
@@ -95,35 +104,95 @@ export function torrent(fall = false) {
   return mat;
 }
 
-// Detached beads peel away from the jet and fall under gravity.
-export function spatter(world: World, count: number) {
+const ventRate = 2.4;
+const period = tau / ventRate;
+const windDown = 0.58;
+const opening = Math.asin(-0.7);
+const transit = (Math.asin(0.4) - opening) / ventRate;
+const duration = (Math.PI - Math.asin(0.4) - opening) / ventRate;
+
+// The first and last parcels of lava take the same time to cross the tunnel.
+export function ventFlow(t: number, offset: number, segment: T.Vector2) {
+  const age = T.MathUtils.euclideanModulo(t * ventRate + offset - opening, tau) / ventRate;
+  const elapsed = age - duration;
+  segment.set(T.MathUtils.clamp(elapsed / transit, 0, 1), Math.min(age / transit, 1));
+  // Keep negative times during the pressure drop so runoff overlaps the live jet.
+  return elapsed;
+}
+
+export function ventPressure(elapsed: number) {
+  return 1 - T.MathUtils.smoothstep(elapsed, -windDown, transit);
+}
+
+// The pressurised spray and the slower runoff share one draw per vent.
+export function spatter(world: World, count: number, span: number) {
   const random = rng(913);
   const drops = Array.from({ length: count }, () => ({
     phase: random(), angle: random() * tau, radius: 0.08 + random() ** 2 * 0.38,
     spread: 2 + random() * 7, speed: 0.7 + random() * 0.6,
   }));
-  const mesh = world.add(new T.InstancedMesh(new T.SphereGeometry(1, 6, 4),
-    new T.MeshBasicNodeMaterial({ color: new T.Color("#ff9925").multiplyScalar(2.5) }), count));
+  // Some beads form under the live stream, others cling to the tail before
+  // breaking free. The nozzle keeps dripping after the last parcel has passed.
+  const runoff = Array.from({ length: 72 }, (_, i) => {
+    const along = i < 56 ? T.MathUtils.lerp(8, span - 12, (i + random()) / 56) : 8;
+    const delay = i < 56 ? transit * along / span - windDown + random() * 0.56 : random() * 0.83;
+    const hang = 0.11 + random() * 0.26;
+    const angle = random() * tau;
+    const r = (0.56 + random() * 0.38) * (5 - 3 * along / span);
+    return {
+      delay, hang, along, lateral: r * Math.cos(angle), z: r * Math.sin(angle),
+      radius: 0.16 + random() ** 2 * 0.84, speed: 2 + random() * 8, life: 0.57 + random() * 0.46,
+    };
+  });
+  const material = new T.MeshBasicNodeMaterial();
+  material.colorNode = mix(color("#b92a09"), color("#ffac35").mul(2.4), normalView.z.abs());
+  const mesh = world.add(new T.InstancedMesh(new T.SphereGeometry(1, 8, 6), material, count + runoff.length));
+  mesh.name = "vent-spatter";
   mesh.frustumCulled = mesh.castShadow = false;
   const drop = new T.Object3D();
-  return (t: number, source: T.Vector3, dir: T.Vector3, reach: number) => {
-    mesh.visible = reach > 6;
-    if (!mesh.visible) return;
-    drops.forEach((d, i) => {
+  const forward = new V(0, 0, 1), velocity = new V();
+  return (t: number, source: T.Vector3, dir: T.Vector3, segment: T.Vector2, elapsed: number) => {
+    mesh.count = 0;
+    const sprayScale = T.MathUtils.smoothstep((segment.y - segment.x) * span, 0, 18)
+      * ventPressure(elapsed);
+    if (sprayScale > 0) for (const d of drops) {
       const u = (d.phase + t * d.speed) % 1;
+      if (u < segment.x || u > segment.y) continue;
       const r = 4.3 + d.spread * u;
       const lateral = Math.cos(d.angle) * r;
-      drop.position.copy(source).addScaledVector(dir, reach * u);
+      drop.position.copy(source).addScaledVector(dir, span * u);
       drop.position.x -= dir.y * lateral;
       drop.position.y += dir.x * lateral - 7 * u * u;
       drop.position.z += Math.sin(d.angle) * r;
-      const size = d.radius * Math.sin(Math.PI * u);
+      const size = d.radius * Math.sin(Math.PI * u) * sprayScale;
       drop.scale.set(size, size, size * 2.8);
-      drop.lookAt(drop.position.x + dir.x * reach, drop.position.y + dir.y * reach - 14 * u, drop.position.z);
+      drop.lookAt(drop.position.x + dir.x * span, drop.position.y + dir.y * span - 14 * u, drop.position.z);
       drop.updateMatrix();
-      mesh.setMatrixAt(i, drop.matrix);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
+      mesh.setMatrixAt(mesh.count++, drop.matrix);
+    }
+    for (const d of runoff) {
+      // Late nozzle drips can outlive the pause between bursts.
+      const forming = T.MathUtils.euclideanModulo(elapsed - d.delay, period);
+      if (forming >= d.hang + d.life) continue;
+      const growth = T.MathUtils.smoothstep(forming, 0, d.hang);
+      const age = Math.max(0, forming - d.hang);
+      drop.position.copy(source).addScaledVector(dir, d.along + d.speed * age);
+      drop.position.x -= dir.y * d.lateral;
+      drop.position.z += d.z;
+      // Draw a pendant strand down from the underside before gravity takes over.
+      drop.position.y -= Math.abs(dir.x) * (Math.abs(d.lateral) + d.radius * growth) + 32 * age * age;
+      velocity.copy(dir).multiplyScalar(d.speed * T.MathUtils.smoothstep(age, 0, 0.12));
+      velocity.y -= 4 + 64 * age;
+      const stretch = 1 + growth + Math.min(1.4, age * 3);
+      const size = d.radius * growth * (1 - T.MathUtils.smoothstep(age / d.life, 0.36, 1));
+      const width = size / Math.sqrt(stretch);
+      drop.scale.set(width, width, size * stretch);
+      drop.quaternion.setFromUnitVectors(forward, velocity.normalize());
+      drop.updateMatrix();
+      mesh.setMatrixAt(mesh.count++, drop.matrix);
+    }
+    mesh.visible = mesh.count > 0;
+    mesh.instanceMatrix.needsUpdate = mesh.visible;
   };
 }
 

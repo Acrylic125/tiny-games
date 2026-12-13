@@ -8,6 +8,7 @@ import {
   positionWorld,
   smoothstep,
   time,
+  uniform,
   vec3,
 } from "three/tsl";
 import { underworldCourse } from "../courses";
@@ -15,7 +16,7 @@ import { model, models, rng, type LevelDef, type LevelRuntime } from "../level";
 import type { World } from "../world";
 import { strata, aura, city } from "./chained-city";
 import { bump } from "../terrain";
-import { fireglass, lavaSurface, spatter, torrent } from "./magma";
+import { fireglass, lavaSurface, spatter, torrent, ventFlow, ventPressure } from "./magma";
 import { arc, core, distanceFromCore, escapeNodes, greatCaldera, lap, outer, summit } from "./caldera";
 import { buildChase, lift } from "./lava-worm";
 
@@ -57,7 +58,7 @@ export const underworld: LevelDef = {
   },
   particles: { count: 830, size: 0.15, color: "#ff9f4b", drift: [0.6, 2.3, 0.4], wobble: 1.5 },
   terrain: { size: 3584, cell: 8, clearance: 40, height: () => -260, paint: (_h, _s, _x, _z, c) => c.setHex(0x210f27) },
-  showcase: { center: [0, summit - 50 + 451, -710], radius: 480, height: -446, sweep: 0.065, fov: 88 },
+  showcase: { center: [240, 120, 300], radius: 330, height: 200, sweep: 0.065, fov: 75 },
   build,
 };
 
@@ -178,8 +179,7 @@ async function build(world: World): Promise<LevelRuntime> {
     .add(color("#994899").mul(normalView.z.abs().oneMinus().pow(4)).mul(0.17));
   models(world, "escarpment", rocks, { basalt: stone });
   models(world, "caldera", fissures, { basalt: stone });
-  const flame = torrent();
-  const column = new T.CylinderGeometry(0.4, 1, 1, 26, 72);
+  const column = new T.CylinderGeometry(1, 1, 1, 26, 72);
   const vents = [0, 0, Math.PI / 2, Math.PI * 1.5, Math.PI, 0, Math.PI / 2].map((a, i) => {
     const d = [95, 200, 250, 300, 365, 420, 465][i];
     const dir = new V(Math.cos(a), Math.sin(a), 0);
@@ -196,15 +196,17 @@ async function build(world: World): Promise<LevelRuntime> {
     nozzle.position.copy(source).addScaledVector(dir, 3);
     nozzle.scale.set(9, 12, 9);
     nozzle.quaternion.setFromUnitVectors(new V(0, 1, 0), dir);
-    const jet = world.add(new T.Mesh(column, flame));
+    const segment = new T.Vector2();
+    const jet = world.add(new T.Mesh(column, torrent(false, uniform(segment))));
+    jet.name = "vent-jet";
     jet.quaternion.copy(nozzle.quaternion);
     jet.castShadow = false;
-    const spray = spatter(world, 86);
+    const spray = spatter(world, 86, span);
     const halo = aura(world, "#ff4c0b", 23);
     halo.position.copy(nozzle.position).addScaledVector(dir, 6);
     const impact = aura(world, "#ff6520", 17);
     impact.position.copy(source).addScaledVector(dir, 2 * extent - 4);
-    return { d, dir, source, jet, spray, halo, impact, span, reach: 0 };
+    return { d, dir, source, jet, spray, halo, impact, span, segment };
   });
   const center = world.course.points[6];
   const floor = center.y - 17 - lift;
@@ -253,13 +255,15 @@ async function build(world: World): Promise<LevelRuntime> {
       skyline.update(t + 0.8);
       updateFurnace(t);
       for (const v of vents) {
-        const pulse = ease(Math.sin(t * 2.4 + v.d), -0.7, 0.4);
-        v.reach = lerp(3, v.span, pulse);
-        v.impact.scale.setScalar(0.65 * ease(pulse, 0.83, 1));
-        v.halo.scale.setScalar(0.4 + pulse * 0.55);
-        v.jet.scale.set(5, v.reach, 5);
-        v.jet.position.copy(v.source).addScaledVector(v.dir, v.reach * 0.5);
-        v.spray(t + v.d, v.source, v.dir, v.reach);
+        const elapsed = ventFlow(t, v.d, v.segment);
+        const { x: tail, y: front } = v.segment;
+        v.impact.scale.setScalar(0.65 * ease(front, 0.83, 1) * (1 - ease(tail, 0.78, 1)));
+        v.halo.scale.setScalar(0.4 + 0.55 * ease(front, 0, 0.4) * (1 - ease(tail, 0, 0.18)));
+        v.jet.visible = front > tail;
+        const thickness = lerp(1.2, 5, ventPressure(elapsed));
+        v.jet.scale.set(thickness, (front - tail) * v.span, thickness);
+        v.jet.position.copy(v.source).addScaledVector(v.dir, (front + tail) * v.span * 0.5);
+        v.spray(t + v.d, v.source, v.dir, v.segment, elapsed);
       }
     },
     encounter(p, radius, dt) {
@@ -280,9 +284,10 @@ async function build(world: World): Promise<LevelRuntime> {
         pilot.copy(p).sub(v.source);
         const along = pilot.dot(v.dir);
         if (
-          along >= 0 &&
-          along < v.reach + radius &&
-          pilot.addScaledVector(v.dir, -along).length() < radius + 5 - (3 * along) / v.reach
+          v.jet.visible &&
+          along >= v.segment.x * v.span - radius &&
+          along < v.segment.y * v.span + radius &&
+          pilot.addScaledVector(v.dir, -along).length() < radius + v.jet.scale.x * (1 - (0.6 * along) / v.span)
         )
           return "A magma vent engulfed you.";
       }
