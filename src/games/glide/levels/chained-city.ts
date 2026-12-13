@@ -19,6 +19,7 @@ import {
   hash,
 } from "three/tsl";
 import { instanced, model, models, rng } from "../level";
+import { plasma } from "./spell-effects";
 import { bump } from "../terrain";
 import type { World } from "../world";
 
@@ -69,10 +70,10 @@ function weatheredStone() {
   return stone;
 }
 
-export function city(world: World) {
+export const towerScale = 1.65;
+
+export function city(world: World, foundation = new V(0, world.course.finish.position.y - 142, world.course.finish.position.z - 510)) {
   const random = rng(687);
-  const { y, z } = world.course.finish.position;
-  const foundation = new V(0, y - 142, z - 510);
   const masonry = weatheredStone();
   const ember = new T.MeshBasicNodeMaterial();
   const fire = mx_noise_float(positionWorld.mul(vec3(0.23, 0.08, 0.23)).sub(vec3(0, time.mul(0.6), 0)));
@@ -80,29 +81,15 @@ export function city(world: World) {
   const temple = model(world, "sanctum", { matte: masonry, glow: ember });
   temple.position.copy(foundation);
   temple.name = "underworld-tower";
-  temple.scale.setScalar(1.65);
+  temple.scale.setScalar(towerScale);
   temple.rotation.y = -0.14;
-  const orb = world.add(
-    new T.Mesh(
-      new T.IcosahedronGeometry(47, 3),
-      new T.MeshBasicNodeMaterial({ color: new T.Color(0xff879e).multiplyScalar(5) }),
-    ),
-  );
+  const orb = plasma(true);
   orb.position.copy(foundation);
   orb.position.y += 858 * temple.scale.y;
-  const halo = aura(world, "#ff429f", 180);
-  halo.position.copy(orb.position);
-  halo.position.add(new V(0, -58, 24));
-  halo.rotation.x = 1.19;
-  const corona = world.add(
-    new T.Mesh(
-      new T.IcosahedronGeometry(84, 1),
-      new T.MeshBasicNodeMaterial({
-        color: 0xff7acf, transparent: true, opacity: 0.24, depthWrite: false, blending: T.AdditiveBlending,
-      }),
-    ),
-  );
-  corona.position.copy(orb.position);
+  orb.scale.setScalar(47);
+  world.group.add(orb);
+  const spill = world.add(new T.PointLight(0xdf57ff, 34000, 250, 2));
+  spill.position.copy(orb.position);
 
   // Forked discharges strike from the heart of the storm. Each side re-strikes on its
   // own clock: a leader races down from the orb, the channel flashes and flickers out,
@@ -216,8 +203,8 @@ export function city(world: World) {
   return {
     foundation,
     update(t: number) {
-      corona.rotation.set(0.23 * t, 0.37 * t, 0);
-      halo.scale.setScalar(1 + 0.12 * Math.sin(t * 2));
+      orb.scale.setScalar(47 + 2.3 * Math.sin(t * 3.6));
+      spill.intensity = 34000 + 8500 * Math.sin(t * 3.6);
     },
   };
 }
