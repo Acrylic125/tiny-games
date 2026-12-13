@@ -25,6 +25,7 @@ export function createHud(container: HTMLElement) {
   const root = document.createElement("div");
   root.className = "pointer-events-none absolute inset-0 select-none overflow-hidden font-sans text-white";
   root.innerHTML = `
+    <div data-ref="backdrop" class="absolute inset-0 hidden opacity-0"></div>
     <div data-ref="flight" class="absolute inset-0 hidden">
       <div class="absolute left-4 top-4 ${PANEL} min-w-56 max-w-[calc(100%-10rem)]">
         <div data-ref="level" class="text-[11px] font-semibold uppercase tracking-[0.2em] text-white/60"></div>
@@ -60,6 +61,7 @@ export function createHud(container: HTMLElement) {
       <div data-ref="toasts" class="absolute left-1/2 top-[22%] flex -translate-x-1/2 flex-col items-center gap-1"></div>
       <div data-ref="countdown" class="absolute inset-0 grid place-items-center text-[9rem] font-black italic leading-none drop-shadow-[0_6px_30px_rgba(0,0,0,0.5)]"></div>
     </div>
+    <div data-ref="veil" class="absolute inset-0 hidden"></div>
     <div data-ref="overlay" class="pointer-events-auto absolute inset-0 hidden overflow-y-auto"></div>
     <div data-ref="loading" role="status" aria-live="polite" class="pointer-events-auto absolute inset-0 hidden overflow-hidden bg-neutral-950">
       <div data-ref="loadingGlow" class="absolute -inset-1/4 opacity-70"></div>
@@ -89,6 +91,10 @@ export function createHud(container: HTMLElement) {
   };
   const flight = ref("flight");
   const overlay = ref("overlay");
+  const veil = ref("veil");
+  const backdrop = ref("backdrop");
+  let backdropFade: Animation | null = null;
+  let flightFade: Animation | null = null;
   const els = {
     level: ref("level"),
     rings: ref("rings"),
@@ -122,7 +128,35 @@ export function createHud(container: HTMLElement) {
   let loadingShown = 0;
   let loadingFade: Animation | null = null;
 
-  function showOverlay(html: string) {
+  function clearVeil() {
+    veil.classList.add("hidden");
+    veil.style.background = "";
+  }
+
+  /** Resolves true once the fade completes, false if another fade or a clear superseded it. */
+  function fadeBackdrop(to: number, duration: number) {
+    const from = getComputedStyle(backdrop).opacity;
+    backdropFade?.cancel();
+    backdrop.classList.remove("hidden");
+    backdrop.style.opacity = String(to);
+    const fade = backdrop.animate([{ opacity: from }, { opacity: to }], { duration, easing: "ease-in-out" });
+    backdropFade = fade;
+    return fade.finished.then(
+      () => backdropFade === fade,
+      () => false,
+    );
+  }
+
+  function clearBackdrop() {
+    backdropFade?.cancel();
+    backdropFade = null;
+    backdrop.classList.add("hidden");
+    backdrop.style.opacity = "0";
+  }
+
+  // The result card keeps the veil a closing transition left behind as its backdrop.
+  function showOverlay(html: string, keepVeil = false) {
+    if (!keepVeil) clearVeil();
     overlay.innerHTML = html;
     overlay.classList.remove("hidden");
   }
@@ -135,7 +169,12 @@ export function createHud(container: HTMLElement) {
   }
 
   return {
-    showMenu(levels: LevelDef[], bests: { score: number; stars: number }[], onPick: (index: number) => void) {
+    showMenu(
+      levels: LevelDef[],
+      bests: { score: number; stars: number }[],
+      initial: number,
+      handlers: { select: (index: number) => void; fly: (index: number) => void },
+    ) {
       flight.classList.add("hidden");
       // Cards sit in a strip along the bottom so the live showcase scene stays visible above them. Phones swipe
       // the strip (the next card peeks in); wide screens wrap it. Short landscape phones get smaller cards.
@@ -147,7 +186,7 @@ export function createHud(container: HTMLElement) {
           if (single) width = "w-[min(88vw,26rem)] [@media(max-height:500px)]:w-64";
           return `
             <li class="shrink-0 snap-center ${width}">
-              <button data-action="pick-${i}" style="--accent:${l.accent}" class="group block w-full overflow-hidden rounded-2xl bg-black/50 text-left shadow-2xl ring-1 ring-white/15 backdrop-blur-md transition hover:ring-2 hover:ring-(--accent) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--accent) motion-safe:hover:-translate-y-1">
+              <button data-action="pick-${i}" aria-pressed="${i === initial}" style="--accent:${l.accent}" class="group block w-full overflow-hidden rounded-2xl bg-black/50 text-left shadow-2xl ring-1 ring-white/15 backdrop-blur-md transition hover:ring-2 hover:ring-(--accent) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--accent) aria-pressed:ring-[3px] aria-pressed:ring-(--accent) motion-safe:hover:-translate-y-1 motion-safe:aria-pressed:-translate-y-1">
                 <span class="relative block aspect-video" style="background:${l.card}">
                   ${l.preview ? `<img src="${l.preview}" alt="" width="960" height="540" loading="lazy" decoding="async" class="absolute inset-0 h-full w-full object-cover transition-transform duration-500 motion-safe:group-hover:scale-105">` : ""}
                   <span class="absolute inset-x-0 bottom-0 h-3/4 bg-gradient-to-t from-black/75 to-transparent"></span>
@@ -158,7 +197,7 @@ export function createHud(container: HTMLElement) {
                   <span class="mt-2.5 flex items-center gap-3 [@media(max-height:500px)]:mt-0">
                     <span class="text-lg leading-none tracking-wider text-amber-300" aria-label="${best.stars} of 3 stars">${stars(best.stars)}</span>
                     <span class="min-w-0 flex-1 truncate text-xs tabular-nums text-white/65">${best.score > 0 ? `Best ${best.score}` : "Not flown yet"}</span>
-                    <span class="rounded-lg bg-white px-4 py-1.5 text-sm font-bold text-neutral-900 transition group-hover:bg-(--accent)">Fly</span>
+                    <span class="rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold text-white/80 transition group-hover:bg-white/25 group-aria-pressed:bg-(--accent) group-aria-pressed:text-neutral-900"><span class="group-aria-pressed:hidden">Select</span><span class="hidden group-aria-pressed:inline">Selected</span></span>
                   </span>
                 </span>
               </button>
@@ -177,6 +216,9 @@ export function createHud(container: HTMLElement) {
             levels.length > 0
               ? `<div class="snap-x snap-mandatory overflow-x-auto py-2 [scrollbar-width:none] lg:overflow-visible">
                   <ul aria-label="Courses" class="mx-auto flex w-max gap-4 px-5 lg:w-auto lg:flex-wrap lg:justify-center lg:px-8">${cards}</ul>
+                </div>
+                <div class="flex justify-center px-5 pt-3 [@media(max-height:500px)]:pt-1">
+                  <button data-action="fly" class="min-w-48 rounded-xl bg-(--accent) px-8 py-3 text-base font-black italic text-neutral-900 shadow-lg transition hover:scale-[1.03] hover:brightness-110 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white [@media(max-height:500px)]:py-2">Fly <span data-ref="flyName"></span> →</button>
                 </div>`
               : `<p class="mx-5 max-w-sm self-center rounded-2xl bg-black/50 px-5 py-4 text-center text-sm text-white/80 ring-1 ring-white/15 backdrop-blur-md">No courses are available yet.</p>`
           }
@@ -188,10 +230,31 @@ export function createHud(container: HTMLElement) {
         </div>`);
       // A missing or broken preview falls back to the card's gradient.
       for (const img of overlay.querySelectorAll("img")) img.addEventListener("error", () => img.remove());
-      levels.forEach((_, i) => bind(`pick-${i}`, () => onPick(i)));
+      if (levels.length === 0) return;
+      const fly = overlay.querySelector<HTMLButtonElement>('[data-action="fly"]');
+      const flyName = overlay.querySelector<HTMLElement>('[data-ref="flyName"]');
+      const cardButtons = [...overlay.querySelectorAll<HTMLButtonElement>('[data-action^="pick-"]')];
+      let selected = initial;
+      // Selection updates in place: re-rendering would reset the strip's scroll and drop focus.
+      const markSelected = (index: number) => {
+        selected = index;
+        cardButtons.forEach((b, i) => b.setAttribute("aria-pressed", String(i === index)));
+        fly?.style.setProperty("--accent", levels[index].accent);
+        if (flyName) flyName.textContent = levels[index].name;
+      };
+      markSelected(selected);
+      cardButtons[selected]?.scrollIntoView({ block: "nearest", inline: "center" });
+      levels.forEach((_, i) =>
+        bind(`pick-${i}`, () => {
+          if (i === selected) return;
+          markSelected(i);
+          handlers.select(i);
+        }),
+      );
+      bind("fly", () => handlers.fly(selected));
     },
 
-    showPause(handlers: { resume: () => void; restart: () => void; menu: () => void }) {
+    showPause(handlers: { autopilot: boolean; toggleAutopilot: () => void; resume: () => void; restart: () => void; menu: () => void }) {
       showOverlay(`
         <div data-action="resume" class="grid min-h-full cursor-pointer place-items-center bg-black/45 backdrop-blur-sm">
           <div class="text-center">
@@ -201,8 +264,12 @@ export function createHud(container: HTMLElement) {
               <button data-action="restart" class="${GHOST_BUTTON}">Restart (R)</button>
               <button data-action="menu" class="${GHOST_BUTTON}">Courses</button>
             </div>
+            <button data-action="autopilot" class="mt-4 text-xs font-semibold uppercase tracking-[0.2em] text-white/50 hover:text-white">
+              Autopilot (C): ${handlers.autopilot ? "on" : "off"}
+            </button>
           </div>
         </div>`);
+      bind("autopilot", handlers.toggleAutopilot);
       bind("restart", handlers.restart);
       bind("menu", handlers.menu);
       bind("resume", handlers.resume);
@@ -228,7 +295,7 @@ export function createHud(container: HTMLElement) {
       const headline = r.success ? "text-emerald-300" : "text-rose-300";
       showOverlay(`
         <div class="grid min-h-full place-items-center bg-black/50 px-4 py-10 backdrop-blur-sm">
-          <div class="w-full max-w-md rounded-3xl bg-neutral-950/70 p-7 text-center shadow-2xl ring-1 ring-white/15">
+          <div data-ref="card" class="w-full max-w-md rounded-3xl bg-neutral-950/70 p-7 text-center shadow-2xl ring-1 ring-white/15">
             <div class="text-[11px] font-semibold uppercase tracking-[0.25em] text-white/55">${r.success ? "Course complete" : "Course failed"}</div>
             <h2 class="mt-1 text-4xl font-black italic tracking-tight ${headline}">${r.title}</h2>
             <p class="mt-1 text-sm text-white/70">${r.reason}</p>
@@ -244,19 +311,70 @@ export function createHud(container: HTMLElement) {
               <button data-action="menu" class="${GHOST_BUTTON}">Courses</button>
             </div>
           </div>
-        </div>`);
+        </div>`, true);
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const ease = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+      overlay.firstElementChild?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 350, easing: "ease-out" });
+      overlay.querySelector("[data-ref=card]")?.animate(
+        reduced
+          ? [{ opacity: 0 }, { opacity: 1 }]
+          : [
+              { opacity: 0, transform: "translateY(18px) scale(0.96)" },
+              { opacity: 1, transform: "none" },
+            ],
+        { duration: 500, delay: 120, easing: ease, fill: "backwards" },
+      );
       bind("retry", handlers.retry);
       bind("next", handlers.next);
       bind("menu", handlers.menu);
     },
 
     hideOverlay() {
+      clearVeil();
+      clearBackdrop();
       overlay.classList.add("hidden");
       overlay.innerHTML = "";
     },
 
+    /**
+     * Fades the menu backdrop to the course's preview still, which is the showcase's opening frame, so a
+     * course can load behind it and appear without a cut. Resolves true once fully covered.
+     */
+    coverBackdrop(level: LevelDef, instant = false) {
+      const still = level.preview ? `center / cover no-repeat url("${level.preview}"), ` : "";
+      backdrop.style.background = `${still}${level.card}`;
+      return fadeBackdrop(1, instant ? 0 : 280);
+    },
+
+    revealBackdrop() {
+      void fadeBackdrop(0, 700).then((done) => {
+        if (done) clearBackdrop();
+      });
+    },
+
     setFlightVisible(visible: boolean) {
-      flight.classList.toggle("hidden", !visible);
+      flightFade?.cancel();
+      flightFade = null;
+      if (visible || flight.classList.contains("hidden")) {
+        flight.classList.toggle("hidden", !visible);
+        return;
+      }
+      flightFade = flight.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 250, easing: "ease-out" });
+      flightFade.onfinish = () => {
+        flightFade = null;
+        flight.classList.add("hidden");
+      };
+    },
+
+    /** Closes a vignette from the screen edges toward the centre: 0 is open, 1 is fully covered. */
+    setVeil(amount: number, tint: string, dark: string) {
+      if (amount <= 0) {
+        clearVeil();
+        return;
+      }
+      veil.classList.remove("hidden");
+      const r = 100 - amount * 145;
+      veil.style.background = `radial-gradient(circle at 50% 50%, transparent ${r}%, ${tint} ${r + 20}%, ${dark} ${r + 45}%)`;
     },
 
     setLevel(level: LevelDef, total: number) {
@@ -380,6 +498,7 @@ export function createHud(container: HTMLElement) {
     },
 
     dispose() {
+      clearBackdrop();
       root.remove();
     },
   };

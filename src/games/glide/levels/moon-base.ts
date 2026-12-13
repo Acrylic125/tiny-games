@@ -17,13 +17,41 @@ import {
   vec4,
   vertexColor,
 } from "three/tsl";
-import { at, clearOfCourse, fbm, model, models, ridged, rng, type LevelDef } from "../level";
+import { at, clearOfCourse, fbm, instanced, model, models, ridged, rng, type LevelDef } from "../level";
 import type { World } from "../world";
 
 /** Light across the rift from the west, leaving the eastern faces in cool shadow. */
 const SUN: [number, number, number] = [-0.88, 0.58, 0.92];
-const BASE = { x: 0, z: -500, radius: 465, padElevation: -34 };
-const PAD_DECK = 9;
+const BASE = { x: 0, z: -500, radius: 465 };
+export const moonPad = { elevation: -34, deck: 9, radius: 22, foundation: 32, rideHeight: 1.1 };
+
+// West of the deck, clear of both the final approach and the observatory bridge.
+export const mineYaw = Math.PI / 2;
+export const mouthDistance = 80;
+export const mineSlope = 9;
+
+export function mineMouth(world: World, touchdown: THREE.Vector3, yaw: number) {
+  const random = rng(49);
+  const cliffs = Array.from({ length: 26 }, (_, j) => {
+    const a = j * Math.PI * 2 / 26;
+    return {
+      position: new THREE.Vector3(41 * Math.cos(a), 34 * Math.sin(a), 0),
+      rotation: new THREE.Euler(0, 0, a - Math.PI / 2),
+      scale: new THREE.Vector3(9 + random() * 5, 48 + random() * 55, 17 + random() * 6),
+    };
+  });
+  const mouth = world.add(new THREE.Group());
+  mouth.name = "mine-mouth";
+  mouth.rotation.y = yaw;
+  mouth.position.copy(touchdown);
+  mouth.translateZ(-mouthDistance);
+  mouth.position.y -= mouthDistance / mineSlope;
+  for (const [slot, geometry] of world.assets.slots("escarpment")) {
+    mouth.add(instanced(world, geometry, world.slot(slot), cliffs));
+  }
+  return mouth;
+}
+
 /** The mothership is modelled at 1/2.4 scale (`blender/moon_base.py`). */
 const SHIP_SCALE = 2.4;
 
@@ -297,6 +325,7 @@ async function buildMoonBase(world: World) {
   };
   const building = (asset: string, p: THREE.Vector3, scale: number, radius: number, height: number, yaw = 0) => {
     const obj = model(world, asset, slots);
+    obj.name = asset;
     obj.position.copy(p);
     obj.rotation.y = yaw;
     obj.scale.setScalar(scale);
@@ -334,10 +363,21 @@ async function buildMoonBase(world: World) {
   const farRelay = island(-206, 16, -663, 33);
   building("dish", farRelay, 2.1, 28, 63, -0.65);
 
-  const padCenter = world.course.finish.position.clone().addScaledVector(world.course.finish.tangent.clone().setY(0).normalize(), 8).setY(BASE.padElevation);
-  const deck = padCenter.y + PAD_DECK;
-  island(padCenter.x, padCenter.y, padCenter.z, 32);
-  building("pad", padCenter, 1, 22, PAD_DECK);
+  const padCenter = world.course.finish.position.clone().addScaledVector(world.course.finish.tangent.clone().setY(0).normalize(), 8).setY(moonPad.elevation);
+  const deck = padCenter.y + moonPad.deck;
+  island(padCenter.x, padCenter.y, padCenter.z, moonPad.foundation);
+  building("pad", padCenter, 1, moonPad.radius, moonPad.deck);
+
+  const landing = padCenter.clone().setY(deck + moonPad.rideHeight);
+  const mouth = mineMouth(world, landing, mineYaw);
+  // Hide the far side of the rift until the mine loads its playable interior.
+  const recess = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2),
+    new THREE.MeshStandardNodeMaterial({ color: 0x243454, emissive: 0x090b21, side: THREE.BackSide }),
+  );
+  recess.rotation.x = -Math.PI / 2;
+  recess.scale.set(48, 47, 40);
+  mouth.add(recess);
 
   // A continuous amber rail crosses the void. Split sloped collisions at each span.
   function connect(a: THREE.Vector3, b: THREE.Vector3) {
@@ -558,7 +598,9 @@ async function buildMoonBase(world: World) {
   const back = new THREE.Vector3();
   return {
     // Glider origin is the harness hook; the pod hangs ~1 m below it.
-    landing: padCenter.clone().setY(deck + 1.1),
+    landing,
+    landingYaw: mineYaw,
+    landingRadius: moonPad.radius,
     update(t: number) {
       // The wheel is rotationally symmetric for collision purposes.
       wheel.rotation.z = t * 0.042;

@@ -981,21 +981,22 @@ def quarters():
 
 from rift import bridge, conservatory, escarpment, foundation, highrise, ice, observatory, wheel
 
-reset()
-cliff = escarpment()
-paint(cliff, lambda p, n, s, i: mix(hex_color("#151731"), hex_color("#9691ae"),
-      max(0, p.z)**2 * (.38 + max(0, n.z)*.62) + .085 * math.sin(i*37)))
-objs = [
-    highrise(), ice(), cliff, bridge(), conservatory(), foundation(), observatory(), wheel(),
-    station(),
-    quarters(),
-    ship(),
-    solar(),
-    pad(),
-    rocket(),
-    lift(),
-    dish(),
-    rock("meteor", 3, True),
-    rock("boulder", 7, False),
-]
-export(objs, OUT)
+if __name__ == "__main__":
+    reset()
+    cliff = escarpment()
+    paint(cliff, lambda p, n, s, i: mix(hex_color("#151731"), hex_color("#9691ae"),
+          max(0, p.z)**2 * (.38 + max(0, n.z)*.62) + .085 * math.sin(i*37)))
+    objs = [
+        highrise(), ice(), cliff, bridge(), conservatory(), foundation(), observatory(), wheel(),
+        station(),
+        quarters(),
+        ship(),
+        solar(),
+        pad(),
+        rocket(),
+        lift(),
+        dish(),
+        rock("meteor", 3, True),
+        rock("boulder", 7, False),
+    ]
+    export(objs, OUT)

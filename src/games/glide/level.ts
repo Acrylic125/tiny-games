@@ -6,8 +6,17 @@ import type { World } from "./world";
 
 export type LevelRuntime = {
   update?: (t: number, dt: number) => void;
+  /** Initial upward velocity for a level starting on a stationary deck. */
+  launchLift?: number;
+  /** Advance proximity effects and check moving scenery at the current flight position. */
+  encounter?: (position: THREE.Vector3, radius: number, dt: number) => string | undefined;
+  /** Custom finish opening. The glider must cross within this radius. */
+  portalRadius?: number;
   /** Touchdown point after the finish (e.g. on a landing pad the level built). Replaces the finish gate. */
   landing?: THREE.Vector3;
+  landingYaw?: number;
+  /** Usable deck radius. Touching down from above also finishes, before scenery collision checks. */
+  landingRadius?: number;
 };
 
 export interface LevelDef {
@@ -34,7 +43,7 @@ export interface LevelDef {
   particles: ParticleDef;
   terrain: TerrainDef;
   /** Point the menu camera orbits. */
-  showcase: { center: [number, number, number]; radius: number; height: number };
+  showcase: { center: [number, number, number]; radius: number; height: number; sweep?: number };
   /**
    * Places scenery. Runs on the main thread during loading: keep it cheap, or make it async and
    * `await world.slice()` inside long loops so the loading screen stays smooth.

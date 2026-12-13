@@ -14,6 +14,7 @@ import { WINGTIPS, createGliderModel, createTrail } from "./glider";
 import { createGuide } from "./guide";
 import { createHud } from "./hud";
 import { createMobileSteering } from "./mobile-steering";
+import { reachesLanding } from "./landing";
 import { levels } from "./levels";
 import { createCourseVisuals, type RingState } from "./rings";
 import { createAtmosphere, createParticles } from "./sky";
@@ -30,6 +31,10 @@ const LOW_POWER_MAX_PIXEL_RATIO = 1.5;
 const LOW_POWER_MIN_PIXEL_RATIO = 1;
 /** Average flight frame time above which a phone steps its render scale down (below ~50 fps). */
 const SLOW_FRAME = 1 / 50;
+/** Cruise speed while the autopilot cheat flies the course. */
+const AUTOPILOT_SPEED = 40;
+/** Seconds between crossing a portal and the result card. */
+const PORTAL_SWALLOW = 1.5;
 
 /** Overall progress range and label of each load stage. Weights roughly follow measured time. */
 const STAGES = {
@@ -97,7 +102,7 @@ async function loadLevel(index: number, signal: AbortSignal, report: Report) {
   const runtime = await def.build(world);
   buildProgress(0.7);
   await checkpoint();
-  const visuals = await createCourseVisuals(course, terrain.ground, { gate: !runtime.landing });
+  const visuals = await createCourseVisuals(course, terrain.ground, { gate: !runtime.landing && !runtime.portalRadius });
   cleanup.push(() => visuals.dispose());
   const guide = createGuide(course);
   cleanup.push(() => guide.dispose());
@@ -221,6 +226,8 @@ const glide: GameModule = {
     let releasePortrait: (() => void) | null = null;
 
     const stick = { x: 0, y: 0 };
+    /** Cheat: flies the course spline through every ring and ignores crashes. Persists across runs. */
+    let autopilot = false;
     const mobile = createMobileSteering({
       container,
       stick,
@@ -245,6 +252,10 @@ const glide: GameModule = {
       fovKick: 0,
       crashReason: "",
       usedSpecials: [] as boolean[],
+      /** Arc length along the course the autopilot has flown. */
+      autoDistance: 0,
+      /** Any autopilot use this run keeps its result off the best scores. */
+      cheated: false,
     };
 
     // ---------- level lifecycle ----------
@@ -367,6 +378,27 @@ const glide: GameModule = {
       return promise;
     }
 
+    /** Bumped by every backdrop change and by play, so a stale selection never reveals over a newer one. */
+    let backdropToken = 0;
+
+    /** Swaps the menu's live backdrop to course `index` behind a fade through its preview still. */
+    async function showBackdrop(index: number, instant = false) {
+      const token = ++backdropToken;
+      const current = () => token === backdropToken && mode === "menu";
+      // The outgoing course keeps rendering under the fade, so it is only unloaded once covered.
+      if (!(await hud.coverBackdrop(levels[index], instant)) || !current()) return;
+      try {
+        if (!(await show(index))) return;
+      } catch (err) {
+        console.error("glide: level failed to load", err);
+        return;
+      }
+      // Let the course draw its first frames under the cover before revealing it.
+      await nextFrame();
+      await nextFrame();
+      if (current()) hud.revealBackdrop();
+    }
+
     /** Runs inside the gesture that starts or resumes play: fullscreen and pointer lock both need one. */
     function enterPlay() {
       wantFullscreen = true;
@@ -392,17 +424,19 @@ const glide: GameModule = {
       glider.root.visible = false;
       for (const t of trails) t.mesh.visible = false;
       if (document.pointerLockElement === canvas) document.exitPointerLock();
-      hud.showMenu(
-        levels,
-        levels.map((l) => readBest(l.id)),
-        (i) => {
+      // Returning from a course keeps it selected, matching the backdrop that is already loaded.
+      const selected = pending?.index ?? level?.index ?? 0;
+      hud.showMenu(levels, levels.map((l) => readBest(l.id)), selected, {
+        select: (i) => void showBackdrop(i),
+        fly: (i) => {
           enterPlay();
           void play(i);
         },
-      );
+      });
     }
 
     async function play(index: number) {
+      backdropToken++;
       hud.hideOverlay();
       const loaded = level?.index === index;
       if (!loaded) {
@@ -457,9 +491,13 @@ const glide: GameModule = {
         doneTimer: 0,
         shake: 0,
         fovKick: 0,
+        autoDistance: 0,
+        cheated: autopilot,
       });
       stick.x = 0;
       stick.y = 0;
+      run.flight.impulse.y = level.runtime.launchLift ?? 0;
+      level.runtime.encounter?.(c.start.position, FLIGHT.radius, 0);
       level.visuals.reset();
       hud.hideOverlay();
       hud.setLevel(level.def, c.rings.length);
@@ -513,11 +551,27 @@ const glide: GameModule = {
       if (mode === "flying" || mode === "countdown") capturePointer();
     };
 
+    function toggleAutopilot() {
+      autopilot = !autopilot;
+      if (autopilot && level) {
+        run.cheated = true;
+        run.autoDistance = level.course.distances[run.progress];
+      }
+      hud.toast(autopilot ? "AUTOPILOT ON" : "AUTOPILOT OFF", "#c9a7ff");
+    }
+
     function pause() {
       if (mode !== "flying" && mode !== "countdown") return;
       pausedFrom = mode;
       mode = "paused";
       hud.showPause({
+        autopilot,
+        toggleAutopilot: () => {
+          toggleAutopilot();
+          hud.hideOverlay();
+          mode = pausedFrom;
+          enterPlay();
+        },
         resume: () => {
           hud.hideOverlay();
           mode = pausedFrom;
@@ -547,6 +601,8 @@ const glide: GameModule = {
       if (e.code === "KeyR" && level && mode !== "menu" && mode !== "loading") {
         enterPlay();
         startRun();
+      } else if (e.code === "KeyC" && (mode === "flying" || mode === "countdown")) {
+        toggleAutopilot();
       } else if (e.code === "Escape" && document.pointerLockElement !== canvas) {
         if (mode === "paused") {
           hud.hideOverlay();
@@ -591,7 +647,7 @@ const glide: GameModule = {
       }
       run.score = score;
       const best = readBest(def.id);
-      const newBest = success && (score > best.score || stars > best.stars);
+      const newBest = success && !run.cheated && (score > best.score || stars > best.stars);
       if (newBest) writeBest(def.id, Math.max(score, best.score), Math.max(stars, best.stars));
 
       let title = "Not enough rings";
@@ -682,7 +738,11 @@ const glide: GameModule = {
         }
       }
 
-      stepFlight(f, stick, dt, env);
+      if (autopilot) {
+        flyAutopilot(dt);
+      } else {
+        stepFlight(f, stick, dt, env);
+      }
       run.time += dt;
 
       const near = course.nearest(f.position, run.progress);
@@ -734,30 +794,94 @@ const glide: GameModule = {
         run.shake = Math.max(run.shake, 0.35);
       });
 
+      const { landing, landingRadius, portalRadius, encounter } = level.runtime;
+      const impact = encounter?.(f.position, FLIGHT.radius, dt);
+      if (impact && !autopilot) {
+        crash(impact);
+        return;
+      }
+      if (landing && landingRadius && reachesLanding(prev, f.position, landing, landingRadius, FLIGHT.radius)) {
+        completeRun();
+        return;
+      }
+
       const ground = terrain.ground(f.position.x, f.position.z);
-      if (f.position.y - ground < FLIGHT.radius * 0.6) {
+      if (!autopilot && f.position.y - ground < FLIGHT.radius * 0.6) {
         crash(level.def.terrain.water && ground <= level.def.terrain.water.level + 0.01 ? "Splash! You glided into the water." : "You ran out of sky.");
         return;
       }
-      if (world.colliders.hits(f.position, FLIGHT.radius)) {
+      if (!autopilot && world.colliders.hits(f.position, FLIGHT.radius)) {
         crash("You clipped the scenery.");
         return;
       }
 
       run.offCourse = near.distance > OFF_COURSE_FAIL ? run.offCourse + dt : 0;
-      if (run.offCourse > 2) {
+      if (run.offCourse > 2 && !autopilot) {
         crash("You strayed too far from the course.");
         return;
       }
 
       const end = course.finish;
       const finishD = crossing(end.position, end.tangent, f.position);
-      if ((finishD !== null && finishD < 40) || run.progress >= course.samples.length - 2) {
-        while (run.nextRing < course.rings.length) advanceRing(true);
-        mode = "done";
-        run.doneTimer = level.runtime.landing ? 1.6 : 0.9;
-        hud.toast(level.runtime.landing ? "TOUCHDOWN" : "FINISH", "#ffffff");
+      if (portalRadius) {
+        if (finishD !== null) {
+          if (finishD < portalRadius) completeRun();
+          else crash("You missed the portal.");
+        }
+        return;
       }
+      if ((finishD !== null && finishD < 40) || run.progress >= course.samples.length - 2) {
+        completeRun();
+      }
+    }
+
+    const portalSink = new THREE.Vector3();
+    const autoTangent = new THREE.Vector3();
+    const autoTarget = new THREE.Vector3();
+
+    /**
+     * Rides the course spline, which passes through every ring and special centre. Position eases onto
+     * the spline so switching on mid-flight doesn't teleport the glider.
+     */
+    function flyAutopilot(dt: number) {
+      if (!level) return;
+      const f = run.flight;
+      const course = level.course;
+      f.speed += (AUTOPILOT_SPEED - f.speed) * (1 - Math.exp(-1.5 * dt));
+      f.stalled = false;
+      f.lock = 0;
+      f.impulse.set(0, 0, 0);
+      stick.x = 0;
+      stick.y = 0;
+      run.autoDistance += f.speed * dt;
+      // Past the end, carry straight on so the eased position actually crosses the finish/portal plane.
+      const u = Math.min(run.autoDistance / course.length, 1);
+      course.curve.getPointAt(u, autoTarget);
+      course.curve.getTangentAt(u, autoTangent).normalize();
+      autoTarget.addScaledVector(autoTangent, Math.max(0, run.autoDistance - course.length));
+      f.position.lerp(autoTarget, 1 - Math.exp(-6 * dt));
+      f.velocity.copy(f.position).sub(prev).divideScalar(Math.max(dt, 1e-4));
+      const yaw = Math.atan2(-autoTangent.x, -autoTangent.z);
+      let turn = yaw - f.yaw;
+      turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+      f.yaw = yaw;
+      f.pitch = Math.asin(THREE.MathUtils.clamp(autoTangent.y, -1, 1));
+      const targetRoll = THREE.MathUtils.clamp(-turn / Math.max(dt, 1e-4) * 0.5, -0.75, 0.75);
+      f.roll += (targetRoll - f.roll) * (1 - Math.exp(-4 * dt));
+    }
+
+    function completeRun() {
+      if (!level) return;
+      while (run.nextRing < level.course.rings.length) advanceRing(true);
+      mode = "done";
+      run.doneTimer = 0.9;
+      if (level.runtime.landing) run.doneTimer = 1.6;
+      else if (level.runtime.portalRadius) {
+        run.doneTimer = PORTAL_SWALLOW;
+        run.fovKick = 1.6;
+        run.shake = Math.max(run.shake, 0.5);
+      }
+      hud.toast(level.runtime.landing ? "TOUCHDOWN" : level.runtime.portalRadius ? "UNDERWORLD" : "FINISH", "#ffffff");
     }
 
     // ---------- presentation ----------
@@ -779,7 +903,7 @@ const glide: GameModule = {
     function placeMenuCamera(t: number) {
       if (!level) return;
       const s = level.def.showcase;
-      const a = t * 0.05;
+      const a = s.sweep ? Math.sin(t * 0.18) * s.sweep : t * 0.05;
       camera.position.set(s.center[0] + Math.sin(a) * s.radius, s.center[1] + s.height, s.center[2] + Math.cos(a) * s.radius);
       camera.lookAt(s.center[0], s.center[1], s.center[2]);
       if (camera.fov !== 60) {
@@ -923,7 +1047,7 @@ const glide: GameModule = {
         } else if (after !== before) {
           hud.countdown(String(after));
         }
-        run.flight.position.y += Math.sin(levelTime * 3) * 0.01;
+        if (!level?.runtime.launchLift) run.flight.position.y += Math.sin(levelTime * 3) * 0.01;
         syncGlider();
         chaseCamera(dt);
       } else if (mode === "flying") {
@@ -949,10 +1073,26 @@ const glide: GameModule = {
       } else if (mode === "done") {
         if (run.doneTimer > 0) {
           const landing = level?.runtime.landing;
-          if (landing) {
+          if (level?.runtime.portalRadius) {
+            // Swallowed: the eye draws the glider down its axis, the chase camera follows it through the
+            // iris into the void behind, and a vignette closes before the result card fades in over it.
+            const f = run.flight;
+            const end = level.course.finish;
+            const elapsed = PORTAL_SWALLOW - run.doneTimer;
+            portalSink.copy(end.position).addScaledVector(end.tangent, 55);
+            f.position.lerp(portalSink, 1 - Math.exp(-2 * dt));
+            f.yaw = Math.atan2(-end.tangent.x, -end.tangent.z);
+            f.pitch += (Math.asin(THREE.MathUtils.clamp(end.tangent.y, -1, 1)) - f.pitch) * (1 - Math.exp(-5 * dt));
+            f.roll += dt * (2 + elapsed * 7);
+            hud.setVeil(THREE.MathUtils.smoothstep(elapsed, 0.25, PORTAL_SWALLOW - 0.1), "rgba(120, 8, 16, 0.55)", "#070010");
+          } else if (landing) {
             // Flare and settle onto the level's landing spot instead of gliding on through.
             const f = run.flight;
-            f.position.lerp(landing, 1 - Math.exp(-2.4 * dt));
+            const yaw = level?.runtime.landingYaw ?? f.yaw;
+            const turn = yaw - f.yaw;
+            const settle = run.doneTimer <= dt ? 1 : 1 - Math.exp(-4 * dt);
+            f.position.lerp(landing, settle);
+            f.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * settle;
             f.pitch += (0.12 - f.pitch) * (1 - Math.exp(-3 * dt));
             f.roll *= Math.exp(-4 * dt);
           } else {
@@ -1020,7 +1160,7 @@ const glide: GameModule = {
       // The menu is usable at once; the first course loads behind it as the live backdrop, and a pick
       // of that course joins the in-flight load instead of starting over.
       openMenu();
-      show(0).catch((err) => console.error("glide: level failed to load", err));
+      if (levels.length > 0) void showBackdrop(0, true);
     }
 
     return {
