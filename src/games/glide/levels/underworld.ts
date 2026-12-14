@@ -15,7 +15,7 @@ import { underworldCourse } from "../courses";
 import { model, models, rng, type LevelDef, type LevelRuntime } from "../level";
 import type { World } from "../world";
 import { strata, aura, city } from "./chained-city";
-import { bump } from "../terrain";
+import { bump } from "../bump";
 import { fireglass, lavaSurface, spatter, torrent, ventFlow, ventPressure } from "./magma";
 import { arc, core, distanceFromCore, escapeNodes, greatCaldera, lap, outer, summit } from "./caldera";
 import { buildChase, lift } from "./lava-worm";

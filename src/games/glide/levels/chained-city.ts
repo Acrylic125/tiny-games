@@ -20,7 +20,7 @@ import {
 } from "three/tsl";
 import { instanced, model, models, rng } from "../level";
 import { plasma } from "./spell-effects";
-import { bump } from "../terrain";
+import { bump } from "../bump";
 import type { World } from "../world";
 
 const V = T.Vector3;

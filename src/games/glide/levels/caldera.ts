@@ -2,7 +2,7 @@ import * as T from "three/webgpu";
 import { color, mix, mx_noise_float, normalView, positionWorld, smoothstep, vec3 } from "three/tsl";
 import { models, rng } from "../level";
 import type { World } from "../world";
-import { bump } from "../terrain";
+import { bump } from "../bump";
 import { fireglass, furnace, lavaSurface, slag, torrent } from "./magma";
 
 const V = T.Vector3;
