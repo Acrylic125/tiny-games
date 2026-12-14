@@ -16,7 +16,7 @@ export function thumbToStick(dx: number, dy: number) {
 
 /**
  * Phone steering: a fixed thumb circle drives the shared `stick` from where the thumb sits inside it,
- * plus an on-screen pause. Inert on mouse-driven devices.
+ * plus on-screen pause and autopilot buttons. Inert on mouse-driven devices.
  */
 export function createMobileSteering(opts: {
   container: HTMLElement;
@@ -24,6 +24,8 @@ export function createMobileSteering(opts: {
   /** True while the stick drives the glider (countdown and flight). */
   isSteering: () => boolean;
   onPause: () => void;
+  autopilot: () => boolean;
+  onToggleAutopilot: () => void;
 }) {
   const { stick } = opts;
 
@@ -38,6 +40,7 @@ export function createMobileSteering(opts: {
       </div>
     </div>
     <button data-ref="pause" aria-label="Pause" class="pointer-events-auto absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] grid h-12 w-12 place-items-center rounded-full bg-black/50 text-lg font-black ring-1 ring-white/25 active:bg-white/25">II</button>
+    <button data-ref="autopilot" aria-label="Autopilot" aria-pressed="false" class="pointer-events-auto absolute bottom-[calc(max(1.25rem,env(safe-area-inset-bottom))+3.75rem)] left-[max(1rem,env(safe-area-inset-left))] grid h-12 w-12 place-items-center rounded-full bg-black/50 text-[10px] font-black tracking-wider ring-1 ring-white/25 active:bg-white/25 aria-pressed:bg-[#c9a7ff] aria-pressed:text-neutral-900">AUTO</button>
   `;
   opts.container.appendChild(root);
 
@@ -49,6 +52,7 @@ export function createMobileSteering(opts: {
   const pad = ref("pad");
   const knob = ref("knob");
   const pauseButton = ref("pause");
+  const autopilotButton = ref("autopilot");
 
   let active = matchMedia("(pointer: coarse)").matches;
   let shown = false;
@@ -100,6 +104,7 @@ export function createMobileSteering(opts: {
   pad.addEventListener("pointerup", onPadUp);
   pad.addEventListener("pointercancel", onPadUp);
   pauseButton.addEventListener("click", () => opts.onPause());
+  autopilotButton.addEventListener("click", () => opts.onToggleAutopilot());
   window.addEventListener("pointerdown", onPointerType, true);
   window.addEventListener("pointermove", onPointerType, true);
   document.addEventListener("visibilitychange", onVisibility);
@@ -118,6 +123,8 @@ export function createMobileSteering(opts: {
         if (!show && thumbId !== null) releaseThumb();
       }
       if (!show) return;
+
+      autopilotButton.setAttribute("aria-pressed", String(opts.autopilot()));
 
       if (thumbId !== null) {
         stick.x = thumbStick.x;

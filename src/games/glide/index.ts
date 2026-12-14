@@ -251,6 +251,8 @@ const glide: GameModule = {
       stick,
       isSteering: () => (mode === "flying" && !inCutscene) || mode === "countdown",
       onPause: pause,
+      autopilot: () => autopilot,
+      onToggleAutopilot: toggleAutopilot,
     });
     const env = { wind: new THREE.Vector3(), drag: 0 };
     const run = {
